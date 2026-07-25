@@ -202,8 +202,7 @@ export async function submitView(mount, isCurrent = () => true) {
       const body = buildBody(inputs);
       const proof = proofFile(inputs);
       button.textContent = "Uploading proof…";
-      const created = await api.submitResult(body, proof);
-      navigate(`/r/${created.id}`);
+      await completeSubmission({ body, proof, isCurrent });
     } catch (error) {
       message.className = "message message--error";
       message.textContent = error.message;
@@ -214,6 +213,19 @@ export async function submitView(mount, isCurrent = () => true) {
   });
 
   mount.append(form);
+}
+
+export async function completeSubmission({
+  body,
+  proof,
+  isCurrent,
+  submitResult = api.submitResult,
+  onCreated = (created) => navigate(`/r/${created.id}`),
+}) {
+  const created = await submitResult(body, proof);
+  if (!isCurrent()) return false;
+  onCreated(created);
+  return true;
 }
 
 function buildBody(inputs) {

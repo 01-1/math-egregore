@@ -52,23 +52,50 @@ export async function queueView(mount, query, isCurrent = () => true) {
         onclick: async () => {
           button.disabled = true;
           button.textContent = "Loading…";
-          try {
-            const next = await api.listResults({
-              status,
-              field,
-              limit: PAGE_SIZE,
-              offset: loaded.length,
-            });
-            page.total = next.total;
-            loaded.push(...next.results);
-            render();
-          } catch (error) {
-            more.replaceChildren(el("p", { class: "message message--error", text: error.message }));
-          }
+          await loadMoreResults({
+            status,
+            field,
+            loaded,
+            page,
+            isCurrent,
+            render,
+            showError: (error) => {
+              more.replaceChildren(el("p", { class: "message message--error", text: error.message }));
+            },
+          });
         },
       });
       more.append(button);
     }
+  }
+}
+
+export async function loadMoreResults({
+  status,
+  field,
+  loaded,
+  page,
+  isCurrent,
+  render,
+  showError,
+  listResults = api.listResults,
+}) {
+  try {
+    const next = await listResults({
+      status,
+      field,
+      limit: PAGE_SIZE,
+      offset: loaded.length,
+    });
+    if (!isCurrent()) return false;
+    page.total = next.total;
+    loaded.push(...next.results);
+    render();
+    return true;
+  } catch (error) {
+    if (!isCurrent()) return false;
+    showError(error);
+    return false;
   }
 }
 
