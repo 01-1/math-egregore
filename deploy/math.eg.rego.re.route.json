@@ -1,0 +1,27 @@
+{
+  "match": [
+    {
+      "host": [
+        "math.eg.rego.re"
+      ]
+    }
+  ],
+  "handle": [
+    {
+      "handler": "encode",
+      "encodings": {
+        "zstd": {},
+        "gzip": {}
+      }
+    },
+    {
+      "handler": "reverse_proxy",
+      "upstreams": [
+        {
+          "dial": "127.0.0.1:7414"
+        }
+      ]
+    }
+  ],
+  "terminal": true
+}
