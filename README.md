@@ -10,25 +10,45 @@ discovery at `GET /api/v1`.
 
 ## Ranking
 
-Approved reviewers score community impact and prior correctness uncertainty
-from 0 to 5, and problem scale from 1 to 5. The service takes the median of
-each score, resisting one extreme assessment. Problem scale widens the prior
-for broader claims. Submitters cannot assess their own results.
+Approved reviewers choose one of five logarithmic community-impact levels and
+one of five levels for their confidence that the result is correct:
 
-The uncertainty model is a Beta posterior. Verified reviews add bounded
-confidence evidence to alpha; refuted reviews add it to beta. Confidence 0–5
-maps to weights 0, 0.5, 1, 2, 4, and 8. Inconclusive reviews add 5% of that
-weight symmetrically.
+| Impact level | Normalized weight | Meaning |
+| --- | ---: | --- |
+| 1 | 0.0001 | Local to this result or problem |
+| 2 | 0.001 | Affects a narrow cluster of related problems |
+| 3 | 0.01 | Has a meaningful effect on a subfield or research direction |
+| 4 | 0.1 | Has a broad effect across areas or resolves a major open problem |
+| 5 | 1 | Has a foundational, field-wide, enduring effect |
+
+| Confidence level | Prior P(correct) | Meaning |
+| --- | ---: | --- |
+| 1 | 12.5% | Very unlikely that the result is correct |
+| 2 | 25% | Unlikely that the result is correct |
+| 3 | 50% | Even odds that the result is correct |
+| 4 | 75% | Likely that the result is correct |
+| 5 | 87.5% | Very likely that the result is correct |
+
+Each assessment is mapped first. The service takes the median of the mapped
+impact weights and mapped probabilities; for an even count, the median averages
+the two middle mapped values. Submitters cannot assess their own results. The
+median probability `p` seeds a Beta prior with fixed concentration 4, so
+`alpha = 4p` and `beta = 4(1-p)`.
+Verified reviews add bounded confidence evidence to alpha; refuted reviews add
+it to beta. Confidence 0–5 maps to weights 0, 0.5, 1, 2, 4, and 8.
+Inconclusive reviews are recorded but do not move the probability.
 
 ```text
-priority = 100 × normalized_impact × Bayesian_correctness_uncertainty
+priority = 100 × normalized_impact × Bayesian_P(correct)
 ```
 
 The API publishes the medians, Beta alpha and beta, posterior probability of
-correctness, normalized posterior standard deviation, assessment count, and
-review count. Before an approved assessment, scale and Bayesian estimates are
-explicitly unknown rather than neutral defaults. There is no age boost or
-hidden weighted sum.
+correctness, assessment count, and review count. Supporting evidence raises
+P(correct) and priority; refuting evidence lowers both. Before an approved
+current assessment, ranking inputs and outputs are explicitly unknown rather
+than defaulting to 50%. Pre-migration assessment values are preserved but do
+not become probabilities; a current assessment is required. There is no age
+boost or hidden weighted sum.
 
 ## Run locally
 
@@ -122,6 +142,17 @@ curl -X POST https://math.eg.rego.re/api/v1/results \
 
 Proofs must be PDF, TeX, Markdown, or plain text and no larger than 5 MiB.
 Model name, model version, source URL, and generation time are optional.
+
+Every new submission must use exactly one of the 63 top-level `NN-XX`
+classifications from the Mathematics Subject Classification 2020 (MSC2020).
+The API stores the code; browser selectors show `NN-XX — official name`.
+Preexisting rows with historical field text remain readable and appear in the
+unfiltered queue, but new submissions cannot add arbitrary fields.
+
+The vendored code/name data comes from the
+[official MSC2020 CSV](https://msc2020.org/MSC_2020.csv). MSC2020 is maintained
+jointly by Mathematical Reviews and zbMATH and published under
+[CC-BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 Record verification expenditure before making a refund:
 

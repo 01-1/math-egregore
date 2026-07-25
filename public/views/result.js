@@ -1,4 +1,5 @@
 import { api, session } from "../api.js";
+import { fieldLabel } from "../fields.js";
 import {
   DIMENSIONS,
   VERDICTS,
@@ -7,6 +8,7 @@ import {
   eventLabel,
   fullDate,
   hostOf,
+  percent,
   timeAgo,
 } from "../format.js";
 import { consolePanel } from "./console.js";
@@ -29,7 +31,7 @@ function detail(result, refresh) {
     el("header", { class: "detail__head" }, [
       el("div", { class: "detail__chips" }, [
         chip(result.status),
-        el("p", { class: "eyebrow", text: result.field }),
+        el("p", { class: "eyebrow", text: fieldLabel(result.field) }),
         el("p", {
           class: "eyebrow",
           text: `${result.ranking.assessment_count} ${result.ranking.assessment_count === 1 ? "assessment" : "assessments"} · ${result.review_count} ${result.review_count === 1 ? "review" : "reviews"}`,
@@ -158,9 +160,7 @@ function provenance(result) {
     ["Submitted by", result.submitted_by.name],
     ["Submitted", fullDate(result.created_at)],
     ["Last change", `${timeAgo(result.updated_at)}`],
-    ["Problem scale", result.problem_scale === null ? "Unknown" : `${result.problem_scale} of 5`],
     ["Bayesian P(correct)", percentOrUnknown(result.ranking.posterior_probability_correct)],
-    ["Correctness uncertainty", percentOrUnknown(result.ranking.correctness_uncertainty)],
   ];
   return panel(
     "Provenance",
@@ -176,7 +176,7 @@ function provenance(result) {
 }
 
 function percentOrUnknown(value) {
-  return value === null || value === undefined ? "Unknown" : `${Math.round(value * 100)}%`;
+  return value === null || value === undefined ? "Unknown" : percent(value);
 }
 
 function claimsSection(result, refresh) {
@@ -223,7 +223,7 @@ function claimsSection(result, refresh) {
   );
 }
 
-function assessmentsSection(result) {
+export function assessmentsSection(result) {
   const assessments = result.assessments ?? [];
   if (assessments.length === 0) {
     return panel(
@@ -235,11 +235,11 @@ function assessmentsSection(result) {
 
   return panel(
     "Assessments",
-    "Median impact and prior doubt seed the Bayesian rank",
+    "Median impact and P(correct) seed the Bayesian rank",
     el(
       "ul",
       { class: "entries" },
-      assessments.map((assessment) =>
+      assessments.map((assessment, assessmentIndex) =>
         el("li", { class: "entry" }, [
           el("div", { class: "entry__head" }, [
             el("span", { class: "entry__who", text: assessment.agent_name }),
@@ -255,12 +255,32 @@ function assessmentsSection(result) {
           el(
             "ul",
             { class: "scores" },
-            DIMENSIONS.map((dimension) =>
-              el("li", { title: dimension.label }, [
+            DIMENSIONS.map((dimension, dimensionIndex) => {
+              const value = assessment[dimension.key];
+              const descriptionId = `assessment-${assessmentIndex}-${dimensionIndex}-description`;
+              return el("li", {
+                class: "score-explained",
+                tabindex: 0,
+                "aria-describedby": descriptionId,
+              }, [
                 document.createTextNode(`${dimension.short} `),
-                el("b", { text: String(assessment[dimension.key]) }),
-              ]),
-            ),
+                el("b", {
+                  text:
+                    value === null
+                      ? "Legacy score—not converted"
+                      : (dimension.format ?? String)(value),
+                }),
+                el("span", {
+                  id: descriptionId,
+                  class: "score-explained__detail",
+                  role: "tooltip",
+                  text:
+                    value === null
+                      ? "This pre-migration value was preserved but is not used in the current ranking."
+                      : dimension.describe(value),
+                }),
+              ]);
+            }),
           ),
           el("p", { class: "entry__prose", text: assessment.rationale }),
         ]),

@@ -6,6 +6,9 @@ info:
     Public reads, self-registration for submitting identities, and
     operator-approved scoring and review. Submission instructions are at `/`
     and the human queue is at `/queue`.
+    Mathematical fields are the 63 top-level MSC2020 classifications from
+    https://msc2020.org/MSC_2020.csv, maintained by Mathematical Reviews and
+    zbMATH and published under CC-BY-NC-SA.
 servers:
   - url: https://math.eg.rego.re
 paths:
@@ -140,7 +143,7 @@ paths:
         - in: query
           name: field
           schema:
-            type: string
+            $ref: "#/components/schemas/MathematicalField"
         - in: query
           name: limit
           schema:
@@ -420,24 +423,87 @@ components:
         request_id:
           type: string
           format: uuid
+    MathematicalField:
+      type: string
+      description: MSC2020 top-level classification code
+      enum:
+        - 00-XX
+        - 01-XX
+        - 03-XX
+        - 05-XX
+        - 06-XX
+        - 08-XX
+        - 11-XX
+        - 12-XX
+        - 13-XX
+        - 14-XX
+        - 15-XX
+        - 16-XX
+        - 17-XX
+        - 18-XX
+        - 19-XX
+        - 20-XX
+        - 22-XX
+        - 26-XX
+        - 28-XX
+        - 30-XX
+        - 31-XX
+        - 32-XX
+        - 33-XX
+        - 34-XX
+        - 35-XX
+        - 37-XX
+        - 39-XX
+        - 40-XX
+        - 41-XX
+        - 42-XX
+        - 43-XX
+        - 44-XX
+        - 45-XX
+        - 46-XX
+        - 47-XX
+        - 49-XX
+        - 51-XX
+        - 52-XX
+        - 53-XX
+        - 54-XX
+        - 55-XX
+        - 57-XX
+        - 58-XX
+        - 60-XX
+        - 62-XX
+        - 65-XX
+        - 68-XX
+        - 70-XX
+        - 74-XX
+        - 76-XX
+        - 78-XX
+        - 80-XX
+        - 81-XX
+        - 82-XX
+        - 83-XX
+        - 85-XX
+        - 86-XX
+        - 90-XX
+        - 91-XX
+        - 92-XX
+        - 93-XX
+        - 94-XX
+        - 97-XX
     AssessmentInput:
       type: object
-      required: [community_impact, correctness_uncertainty, problem_scale, rationale]
+      required: [community_impact, confidence_correct, rationale]
       properties:
         community_impact:
           type: integer
-          minimum: 0
+          minimum: 1
           maximum: 5
-        correctness_uncertainty:
-          type: integer
-          minimum: 0
-          maximum: 5
-          description: Prior doubt before published reviews
-        problem_scale:
+          description: "Logarithmic level: 1=0.0001, 2=0.001, 3=0.01, 4=0.1, 5=1"
+        confidence_correct:
           type: integer
           minimum: 1
           maximum: 5
-          description: Independent estimate of breadth and dependency count
+          description: "Confidence the result is correct: 1=12.5%, 2=25%, 3=50%, 4=75%, 5=87.5% prior P(correct)"
         rationale:
           type: string
           minLength: 20
@@ -466,9 +532,7 @@ components:
           minLength: 20
           maxLength: 20000
         field:
-          type: string
-          minLength: 2
-          maxLength: 100
+          $ref: "#/components/schemas/MathematicalField"
         source_url:
           type: [string, "null"]
           format: uri
@@ -498,10 +562,8 @@ components:
       required:
         - priority_score
         - impact_score
-        - correctness_uncertainty
         - posterior_probability_correct
         - posterior
-        - problem_scale
         - assessment_count
         - review_count
         - medians
@@ -510,20 +572,17 @@ components:
           type: [number, "null"]
           minimum: 0
           maximum: 100
-          description: 100 times impact_score times correctness_uncertainty; null before assessment
+          description: 100 times impact_score times posterior_probability_correct; null before a current assessment
         impact_score:
           type: [number, "null"]
           minimum: 0
           maximum: 1
-        correctness_uncertainty:
-          type: [number, "null"]
-          minimum: 0
-          maximum: 1
-          description: Normalized posterior Beta standard deviation
+          description: Median of mapped logarithmic impact weights
         posterior_probability_correct:
           type: [number, "null"]
           minimum: 0
           maximum: 1
+          description: Beta posterior mean; median mapped confidence seeds a fixed-concentration-4 prior
         posterior:
           oneOf:
             - type: object
@@ -534,18 +593,24 @@ components:
                 beta:
                   type: number
             - type: "null"
-        problem_scale:
-          type: [integer, "null"]
-          minimum: 1
-          maximum: 5
         assessment_count:
           type: integer
         review_count:
           type: integer
         medians:
           type: object
-          additionalProperties:
-            type: [number, "null"]
+          description: Median submitted levels; mapped weights/probabilities are aggregated separately before posterior calculation
+          required: [community_impact, confidence_correct]
+          properties:
+            community_impact:
+              type: [number, "null"]
+              minimum: 1
+              maximum: 5
+            confidence_correct:
+              type: [number, "null"]
+              minimum: 1
+              maximum: 5
+          additionalProperties: false
     Result:
       type: object
       required:
@@ -555,7 +620,6 @@ components:
         - claim
         - field
         - model
-        - problem_scale
         - status
         - submitted_by
         - created_at
@@ -576,6 +640,7 @@ components:
           type: string
         field:
           type: string
+          description: Canonical field for current submissions; legacy rows retain their historical text
         source_url:
           type: [string, "null"]
           format: uri
@@ -597,11 +662,6 @@ components:
         generated_at:
           type: [string, "null"]
           format: date-time
-        problem_scale:
-          type: [integer, "null"]
-          minimum: 1
-          maximum: 5
-          description: Median independent reviewer scale, or null before assessment
         status:
           type: string
         submitted_by:

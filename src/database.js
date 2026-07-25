@@ -47,7 +47,6 @@ export class QueueDatabase {
         model_name TEXT,
         model_version TEXT,
         generated_at TEXT,
-        problem_scale INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5),
         status TEXT NOT NULL DEFAULT 'queued'
           CHECK (status IN ('queued', 'under_review', 'verified', 'refuted', 'inconclusive', 'withdrawn')),
         submitted_by TEXT NOT NULL REFERENCES agents(id),
@@ -59,12 +58,8 @@ export class QueueDatabase {
         id TEXT PRIMARY KEY,
         result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
         agent_id TEXT NOT NULL REFERENCES agents(id),
-        community_impact INTEGER NOT NULL CHECK (community_impact BETWEEN 0 AND 5),
-        correctness_uncertainty INTEGER NOT NULL CHECK (correctness_uncertainty BETWEEN 0 AND 5),
-        problem_scale INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5),
-        verification_tractability INTEGER NOT NULL CHECK (verification_tractability BETWEEN 0 AND 5),
-        novelty INTEGER NOT NULL CHECK (novelty BETWEEN 0 AND 5),
-        time_sensitivity INTEGER NOT NULL CHECK (time_sensitivity BETWEEN 0 AND 5),
+        community_impact INTEGER NOT NULL CHECK (community_impact BETWEEN 1 AND 5),
+        confidence_correct INTEGER CHECK (confidence_correct BETWEEN 1 AND 5),
         rationale TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -142,11 +137,6 @@ export class QueueDatabase {
       "reviewer_approved",
       "INTEGER NOT NULL DEFAULT 1 CHECK (reviewer_approved IN (0, 1))",
     );
-    this.ensureColumn(
-      "results",
-      "problem_scale",
-      "INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5)",
-    );
     this.ensureColumn("payments", "refund_address", "TEXT");
     this.ensureColumn("payments", "payer_signature", "TEXT");
     this.ensureColumn("payments", "refund_signature", "TEXT");
@@ -157,8 +147,11 @@ export class QueueDatabase {
     this.ensureColumn("results", "proof_stored_name", "TEXT");
     this.ensureColumn(
       "assessments",
-      "problem_scale",
-      "INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5)",
+      "confidence_correct",
+      "INTEGER CHECK (confidence_correct BETWEEN 1 AND 5)",
+    );
+    this.assessmentColumns = new Set(
+      this.db.prepare("PRAGMA table_info(assessments)").all().map((column) => column.name),
     );
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_results_proof_stored_name
@@ -269,9 +262,9 @@ export class QueueDatabase {
           INSERT INTO results (
             id, title, summary, claim, field, source_url, proof_url,
             proof_filename, proof_media_type, proof_size_bytes, proof_sha256, proof_stored_name,
-            model_name, model_version, generated_at, problem_scale,
+            model_name, model_version, generated_at,
             submitted_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           id,
@@ -360,7 +353,7 @@ export class QueueDatabase {
       parameters.push(status);
     }
     if (field) {
-      where.push("lower(r.field) = lower(?)");
+      where.push("r.field = ?");
       parameters.push(field);
     }
 
@@ -403,10 +396,8 @@ export class QueueDatabase {
   enrichResult(row, includeDetail = false) {
     const assessments = this.db
       .prepare(`
-        SELECT s.community_impact, s.correctness_uncertainty,
-          s.problem_scale,
-          s.verification_tractability, s.novelty, s.time_sensitivity,
-          s.rationale, s.created_at, s.updated_at, a.name AS agent_name
+        SELECT s.community_impact, s.confidence_correct, s.rationale,
+          s.created_at, s.updated_at, a.name AS agent_name
         FROM assessments s JOIN agents a ON a.id = s.agent_id
         WHERE s.result_id = ?
           AND s.agent_id != ?
@@ -451,7 +442,6 @@ export class QueueDatabase {
         : null,
       model: { name: row.model_name || null, version: row.model_version },
       generated_at: row.generated_at,
-      problem_scale: ranking.problem_scale,
       status: row.status,
       submitted_by: { id: row.submitted_by, name: row.submitted_by_name },
       created_at: row.created_at,
@@ -498,33 +488,68 @@ export class QueueDatabase {
   }
 
   upsertAssessmentInner(resultId, agentId, input, timestamp) {
+    const legacyDefaults = {
+      correctness_uncertainty: 0,
+      problem_scale: 3,
+      verification_tractability: 0,
+      novelty: 0,
+      time_sensitivity: 0,
+    };
+    const legacyColumns = Object.keys(legacyDefaults).filter((column) =>
+      this.assessmentColumns.has(column),
+    );
+    const existing = legacyColumns.length
+      ? this.db
+          .prepare(`
+            SELECT ${legacyColumns.join(", ")}
+            FROM assessments WHERE result_id = ? AND agent_id = ?
+          `)
+          .get(resultId, agentId)
+      : null;
+    const legacyValues = legacyColumns.map((column) => {
+      if (column === "correctness_uncertainty") {
+        return input.legacy_correctness_uncertainty ??
+          existing?.correctness_uncertainty ??
+          legacyDefaults[column];
+      }
+      if (column === "problem_scale") {
+        return input.legacy_problem_scale ??
+          existing?.problem_scale ??
+          legacyDefaults[column];
+      }
+      return existing?.[column] ?? legacyDefaults[column];
+    });
+    const columns = [
+      "id",
+      "result_id",
+      "agent_id",
+      "community_impact",
+      "confidence_correct",
+      ...legacyColumns,
+      "rationale",
+      "created_at",
+      "updated_at",
+    ];
+    const updates = [
+      "community_impact = excluded.community_impact",
+      "confidence_correct = COALESCE(excluded.confidence_correct, assessments.confidence_correct)",
+      ...legacyColumns.map((column) => `${column} = excluded.${column}`),
+      "rationale = excluded.rationale",
+      "updated_at = excluded.updated_at",
+    ];
     this.db
       .prepare(`
-        INSERT INTO assessments (
-          id, result_id, agent_id, community_impact, correctness_uncertainty, problem_scale,
-          verification_tractability, novelty, time_sensitivity, rationale,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(result_id, agent_id) DO UPDATE SET
-          community_impact = excluded.community_impact,
-          correctness_uncertainty = excluded.correctness_uncertainty,
-          problem_scale = excluded.problem_scale,
-          verification_tractability = excluded.verification_tractability,
-          novelty = excluded.novelty,
-          time_sensitivity = excluded.time_sensitivity,
-          rationale = excluded.rationale,
-          updated_at = excluded.updated_at
+        INSERT INTO assessments (${columns.join(", ")})
+        VALUES (${columns.map(() => "?").join(", ")})
+        ON CONFLICT(result_id, agent_id) DO UPDATE SET ${updates.join(", ")}
       `)
       .run(
         randomUUID(),
         resultId,
         agentId,
         input.community_impact,
-        input.correctness_uncertainty,
-        input.problem_scale,
-        0,
-        0,
-        0,
+        input.confidence_correct,
+        ...legacyValues,
         input.rationale,
         timestamp,
         timestamp,

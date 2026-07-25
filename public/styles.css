@@ -1056,6 +1056,7 @@ input[type="range"] {
 }
 
 .scores li {
+  position: relative;
   font-family: var(--mono);
   font-size: 0.625rem;
   letter-spacing: 0.06em;
@@ -1064,6 +1065,45 @@ input[type="range"] {
   border: 1px solid var(--rule);
   border-radius: 2px;
   padding: 0.1rem 0.35rem;
+}
+
+.score-explained {
+  cursor: help;
+}
+
+.score-explained:focus {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.score-explained__detail {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  top: calc(100% + 0.35rem);
+  width: min(19rem, 80vw);
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-transform: none;
+  box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 12%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-0.2rem);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.score-explained:hover .score-explained__detail,
+.score-explained:focus .score-explained__detail {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .scores b {
@@ -1255,6 +1295,13 @@ input[type="range"] {
 
 .dial input[type="range"] {
   grid-column: 1;
+}
+
+.dial__description {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  line-height: 1.4;
 }
 
 .radios {

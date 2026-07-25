@@ -1,4 +1,4 @@
-import { el, score } from "../format.js";
+import { el, percent, score } from "../format.js";
 import { weightGlyph } from "../glyph.js";
 
 export function notice(title, children) {
@@ -47,7 +47,7 @@ export function scoreCard(result) {
           ? el("p", { class: "glyph-card__scale" }, [
               document.createTextNode("of 100"),
               el("br"),
-              document.createTextNode("impact × uncertainty"),
+              document.createTextNode("impact × P(correct)"),
             ])
           : el("p", { class: "glyph-card__scale", text: "Awaiting assessment" }),
       ]),
@@ -55,7 +55,7 @@ export function scoreCard(result) {
       legend(ranking),
       el("p", { class: "glyph-card__caption" }, [
         document.createTextNode(
-          "Width is community impact and height is Bayesian correctness uncertainty, so the filled area ",
+          "Width is community impact and height is Bayesian P(correct), so the filled area ",
         ),
         el("b", { text: "is" }),
         document.createTextNode(" the priority."),
@@ -70,12 +70,12 @@ function legend(ranking) {
     { class: "glyph-legend" },
     [
       ["Impact", ranking.impact_score],
-      ["Uncertainty", ranking.correctness_uncertainty],
+      ["P(correct)", ranking.posterior_probability_correct],
     ].map(([label, value]) =>
       el("div", { class: "glyph-legend__item", style: "flex: 1 1 0" }, [
         el("span", {
           class: "glyph-legend__value num",
-          text: value === null || value === undefined ? "Unknown" : `${Math.round(value * 100)}%`,
+          text: value === null || value === undefined ? "Unknown" : percent(value),
         }),
         el("span", { class: "glyph-legend__name", text: label }),
       ]),

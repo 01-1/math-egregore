@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import busboy from "busboy";
+import { MSC2020_FIELDS, isMathematicalField } from "../public/fields.js";
 import { buildPaymentAuthorizationMessage, PaymentError } from "./payments.js";
 import {
   ValidationError,
@@ -116,6 +117,11 @@ export function createApp({ database, config = {} }) {
           payment: "/api/v1/payment",
           payment_authorization: "/api/v1/payment/message",
           proof_download_template: "/api/v1/results/{id}/proof",
+          mathematical_fields: {
+            scheme: "MSC2020",
+            source: "https://msc2020.org/MSC_2020.csv",
+            values: MSC2020_FIELDS,
+          },
         });
       }
       if (route.name === "register_agent") {
@@ -166,9 +172,13 @@ export function createApp({ database, config = {} }) {
       if (route.name === "list_results") {
         const limit = queryInteger(url, "limit", 1, 100, 50);
         const offset = queryInteger(url, "offset", 0, 100_000, 0);
+        const field = url.searchParams.get("field");
+        if (field && !isMathematicalField(field)) {
+          throw new ValidationError("field filter must be an exact MSC2020 top-level code.");
+        }
         const result = database.listResults({
           status: url.searchParams.get("status") || "active",
-          field: url.searchParams.get("field"),
+          field,
           limit,
           offset,
         });
@@ -235,7 +245,7 @@ export function createApp({ database, config = {} }) {
         if (result === "self_assessment_forbidden") {
           return send(response, 403, {
             error: result,
-            message: "A submitter cannot assess or set the problem scale of its own result.",
+            message: "A submitter cannot assess its own result.",
             request_id: requestId,
           });
         }

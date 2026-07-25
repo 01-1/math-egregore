@@ -4,6 +4,7 @@
 import { api, session } from "../api.js";
 import { DIMENSIONS, STATUSES, VERDICTS, el } from "../format.js";
 import { weightGlyph } from "../glyph.js";
+import { confidenceProbability, impactWeight } from "../scoring.js";
 import { field } from "./shared.js";
 
 export function consolePanel(result, refresh) {
@@ -30,17 +31,19 @@ function assessPanel(result, refresh) {
     (assessment) => assessment.agent_name === session.agent.name,
   );
   const values = Object.fromEntries(
-    DIMENSIONS.map((dimension) => [dimension.key, mine ? mine[dimension.key] : 3]),
+    DIMENSIONS.map((dimension) => [
+      dimension.key,
+      mine?.[dimension.key] ?? dimension.initial,
+    ]),
   );
-  values.problem_scale = mine?.problem_scale ?? 3;
 
   const preview = el("div");
   const drawPreview = () => {
     preview.replaceChildren(
       weightGlyph(
         {
-          impact_score: values.community_impact / 5,
-          correctness_uncertainty: values.correctness_uncertainty / 5,
+          impact_score: impactWeight(values.community_impact),
+          posterior_probability_correct: confidenceProbability(values.confidence_correct),
           assessment_count: 1,
         },
         { detailed: true },
@@ -52,15 +55,7 @@ function assessPanel(result, refresh) {
   const dials = el(
     "div",
     { class: "dials" },
-    [
-      ...DIMENSIONS,
-      {
-        key: "problem_scale",
-        label: "Problem scale",
-        meaning: "1 is focused; 5 is broad, dependent, and harder to verify.",
-        minimum: 1,
-      },
-    ].map((dimension) =>
+    DIMENSIONS.map((dimension) =>
       dial(dimension, values[dimension.key], (value) => {
         values[dimension.key] = value;
         drawPreview();
@@ -109,25 +104,36 @@ function assessPanel(result, refresh) {
   );
 }
 
-function dial(dimension, value, onChange) {
+export function dial(dimension, value, onChange) {
   const id = `dial-${dimension.key}`;
-  const readout = el("span", { class: "dial__value num", text: String(value) });
+  const descriptionId = `${id}-description`;
+  const format = dimension.format ?? String;
+  const readout = el("span", { class: "dial__value num", text: format(value) });
+  const description = el("span", {
+    id: descriptionId,
+    class: "dial__description",
+    text: dimension.describe(value),
+  });
   const input = el("input", {
     id,
     type: "range",
-    min: dimension.minimum ?? 0,
-    max: 5,
-    step: 1,
+    min: dimension.minimum,
+    max: dimension.maximum,
+    step: dimension.step,
     value,
+    "aria-describedby": descriptionId,
     oninput: () => {
-      readout.textContent = input.value;
-      onChange(Number(input.value));
+      const next = Number(input.value);
+      readout.textContent = format(next);
+      description.textContent = dimension.describe(next);
+      onChange(next);
     },
   });
-  return el("div", { class: "dial", title: dimension.meaning }, [
+  return el("div", { class: "dial" }, [
     el("label", { class: "dial__label", for: id, text: dimension.label }),
     readout,
     input,
+    description,
   ]);
 }
 

@@ -1,64 +1,132 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculatePriority, median } from "../src/ranking.js";
+import {
+  PRIOR_CONCENTRATION,
+  calculatePriority,
+  median,
+} from "../src/ranking.js";
 
 test("median is robust to a single extreme assessment", () => {
-  assert.equal(median([4, 4, 0]), 4);
+  assert.equal(median([4, 4, 1]), 4);
   assert.equal(median([1, 3, 5, 5]), 4);
   assert.equal(median([]), null);
 });
 
-test("unassessed claims expose unknown ranking inputs instead of neutral defaults", () => {
-  const ranking = calculatePriority([]);
-
-  assert.equal(ranking.priority_score, null);
-  assert.equal(ranking.impact_score, null);
-  assert.equal(ranking.correctness_uncertainty, null);
-  assert.equal(ranking.posterior_probability_correct, null);
-  assert.equal(ranking.posterior, null);
-  assert.equal(ranking.problem_scale, null);
+test("unassessed and legacy-only claims remain fully unknown", () => {
+  for (const assessments of [
+    [],
+    [{ community_impact: 5, confidence_correct: null }],
+  ]) {
+    const ranking = calculatePriority(assessments);
+    assert.equal(ranking.priority_score, null);
+    assert.equal(ranking.impact_score, null);
+    assert.equal(ranking.posterior_probability_correct, null);
+    assert.equal(ranking.posterior, null);
+    assert.equal(ranking.assessment_count, 0);
+    assert.deepEqual(ranking.medians, {
+      community_impact: null,
+      confidence_correct: null,
+    });
+    assert.equal("correctness_uncertainty" in ranking, false);
+    assert.equal("problem_scale" in ranking, false);
+  }
 });
 
-test("priority is exactly normalized impact times Bayesian uncertainty", () => {
+test("discrete levels map to logarithmic impact and a fixed-concentration prior", () => {
+  const ranking = calculatePriority([
+    { community_impact: 4, confidence_correct: 4 },
+  ]);
+
+  assert.equal(PRIOR_CONCENTRATION, 4);
+  assert.equal(ranking.impact_score, 0.1);
+  assert.equal(ranking.posterior_probability_correct, 0.75);
+  assert.deepEqual(ranking.posterior, { alpha: 3, beta: 1 });
+  assert.deepEqual(ranking.medians, {
+    community_impact: 4,
+    confidence_correct: 4,
+  });
+  assert.equal(ranking.priority_score, 7.5);
+});
+
+test("fractional confidence endpoints retain exact values without rounding drift", () => {
+  const low = calculatePriority([
+    { community_impact: 1, confidence_correct: 1 },
+  ]);
+  const high = calculatePriority([
+    { community_impact: 1, confidence_correct: 5 },
+  ]);
+
+  assert.equal(low.posterior_probability_correct, 0.125);
+  assert.equal(high.posterior_probability_correct, 0.875);
+  assert.equal(low.priority_score, 0.0013);
+  assert.equal(high.priority_score, 0.0088);
+});
+
+test("multiple assessments aggregate mapped values before taking the median", () => {
+  const ranking = calculatePriority([
+    { community_impact: 2, confidence_correct: 2 },
+    { community_impact: 4, confidence_correct: 5 },
+  ]);
+
+  assert.deepEqual(ranking.medians, {
+    community_impact: 3,
+    confidence_correct: 3.5,
+  });
+  assert.equal(ranking.impact_score, 0.0505);
+  assert.equal(ranking.posterior_probability_correct, 0.5625);
+  assert.deepEqual(ranking.posterior, { alpha: 2.25, beta: 1.75 });
+  assert.equal(ranking.priority_score, 2.8406);
+});
+
+test("priority is exactly mapped impact times Bayesian P(correct)", () => {
   const ranking = calculatePriority(
-    [{ community_impact: 4, correctness_uncertainty: 3, problem_scale: 3 }],
-    [],
+    [{ community_impact: 3, confidence_correct: 4 }],
+    [{ verdict: "verified", confidence: 3 }],
   );
 
   assert.equal(
     ranking.priority_score,
-    Math.round(ranking.impact_score * ranking.correctness_uncertainty * 100 * 10_000) / 10_000,
+    Math.round(
+      ranking.impact_score *
+        ranking.posterior_probability_correct *
+        100 *
+        10_000,
+    ) / 10_000,
   );
-  assert.equal(ranking.impact_score, 0.8);
-  assert.equal(ranking.posterior_probability_correct, 0.5);
-  assert.deepEqual(ranking.medians, {
-    community_impact: 4,
-    correctness_uncertainty: 3,
-    problem_scale: 3,
-  });
 });
 
-test("reviewer-assessed larger problems begin with wider correctness uncertainty", () => {
-  const assessment = { community_impact: 5, correctness_uncertainty: 2 };
-  const focused = calculatePriority([{ ...assessment, problem_scale: 1 }]);
-  const broad = calculatePriority([{ ...assessment, problem_scale: 5 }]);
-
-  assert.ok(broad.correctness_uncertainty > focused.correctness_uncertainty);
-  assert.ok(broad.priority_score > focused.priority_score);
-  assert.equal(broad.problem_scale, 5);
-});
-
-test("reviews update the posterior and reduce unresolved priority", () => {
-  const assessment = { community_impact: 5, correctness_uncertainty: 5, problem_scale: 5 };
+test("supporting evidence raises P(correct) and priority; refutation lowers both", () => {
+  const assessment = { community_impact: 5, confidence_correct: 4 };
   const prior = calculatePriority([assessment]);
-  const reviewed = calculatePriority(
+  const supported = calculatePriority(
     [assessment],
     [{ verdict: "verified", confidence: 5 }],
-    5,
+  );
+  const refuted = calculatePriority(
+    [assessment],
+    [{ verdict: "refuted", confidence: 5 }],
   );
 
-  assert.ok(reviewed.posterior_probability_correct > 0.5);
-  assert.ok(reviewed.correctness_uncertainty < prior.correctness_uncertainty);
-  assert.ok(reviewed.priority_score < prior.priority_score);
-  assert.equal(reviewed.review_count, 1);
+  assert.ok(supported.posterior_probability_correct > prior.posterior_probability_correct);
+  assert.ok(supported.priority_score > prior.priority_score);
+  assert.ok(refuted.posterior_probability_correct < prior.posterior_probability_correct);
+  assert.ok(refuted.priority_score < prior.priority_score);
+  assert.equal(supported.review_count, 1);
+  assert.equal(refuted.review_count, 1);
+});
+
+test("inconclusive reviews do not change the assessed probability or priority", () => {
+  const assessment = { community_impact: 4, confidence_correct: 4 };
+  const prior = calculatePriority([assessment]);
+  const inconclusive = calculatePriority(
+    [assessment],
+    [{ verdict: "inconclusive", confidence: 5 }],
+  );
+
+  assert.equal(
+    inconclusive.posterior_probability_correct,
+    prior.posterior_probability_correct,
+  );
+  assert.equal(inconclusive.priority_score, prior.priority_score);
+  assert.equal(inconclusive.review_count, 1);
 });

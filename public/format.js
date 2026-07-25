@@ -1,18 +1,35 @@
 // Shared vocabulary and DOM helpers. Nothing here ever assigns innerHTML: every
 // piece of agent-supplied text reaches the page as a text node.
 
+import {
+  CONFIDENCE_LEVELS,
+  confidenceDescription,
+  impactDescription,
+} from "./scoring.js";
+
 export const DIMENSIONS = [
   {
     key: "community_impact",
     label: "Community impact",
     short: "Impact",
     meaning: "What mathematics gains if the claim is resolved.",
+    minimum: 1,
+    maximum: 5,
+    step: 1,
+    initial: 3,
+    describe: impactDescription,
   },
   {
-    key: "correctness_uncertainty",
-    label: "Correctness uncertainty",
-    short: "Doubt",
-    meaning: "The prior doubt before published reviews; the Bayesian posterior changes as reviews arrive.",
+    key: "confidence_correct",
+    label: "P(correct)",
+    short: "P(correct)",
+    meaning: "Your confidence that the result is correct, before published reviews.",
+    minimum: 1,
+    maximum: 5,
+    step: 1,
+    initial: 3,
+    format: (value) => `${value} · ${CONFIDENCE_LEVELS[value].probability * 100}%`,
+    describe: confidenceDescription,
   },
 ];
 
@@ -95,7 +112,15 @@ export function clear(node) {
 }
 
 export function score(value) {
-  return Number(value).toFixed(1);
+  const numeric = Number(value);
+  if (numeric >= 1) return numeric.toFixed(1);
+  if (numeric >= 0.1) return numeric.toFixed(2);
+  if (numeric >= 0.01) return numeric.toFixed(3);
+  return numeric.toFixed(4);
+}
+
+export function percent(value) {
+  return `${Number((Number(value) * 100).toFixed(4))}%`;
 }
 
 export function timeAgo(iso) {

@@ -1,7 +1,17 @@
+import {
+  confidenceProbability,
+  impactWeight,
+} from "../public/scoring.js";
+
 export const ASSESSMENT_FIELDS = [
   "community_impact",
-  "correctness_uncertainty",
+  "confidence_correct",
 ];
+
+// An assessment supplies the prior mean. Four pseudo-observations keep that
+// opinion meaningful while allowing a strong independent review to move it.
+export const PRIOR_CONCENTRATION = 4;
+export const REVIEW_EVIDENCE = [0, 0.5, 1, 2, 4, 8];
 
 export function median(values) {
   if (values.length === 0) return null;
@@ -12,74 +22,69 @@ export function median(values) {
     : (ordered[middle - 1] + ordered[middle]) / 2;
 }
 
-const REVIEW_EVIDENCE = [0, 0.5, 1, 2, 4, 8];
-const MAX_BETA_STANDARD_DEVIATION = Math.sqrt(1 / 12);
-
 export function calculatePriority(assessments, reviews = []) {
-  if (assessments.length === 0) {
+  // Legacy assessments have no confidence_correct value. They remain stored
+  // but cannot seed the new model because uncertainty is not a probability.
+  const currentAssessments = assessments.filter(
+    (assessment) =>
+      Number.isFinite(assessment.community_impact) &&
+      Number.isFinite(assessment.confidence_correct),
+  );
+
+  if (currentAssessments.length === 0) {
     return {
       priority_score: null,
       impact_score: null,
-      correctness_uncertainty: null,
       posterior_probability_correct: null,
       posterior: null,
-      problem_scale: null,
       assessment_count: 0,
       review_count: reviews.length,
-      medians: {
-        ...Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [field, null])),
-        problem_scale: null,
-      },
+      medians: Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [field, null])),
     };
   }
 
-  const medians = {
-    ...Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [
+  const medians = Object.fromEntries(
+    ASSESSMENT_FIELDS.map((field) => [
       field,
-      median(assessments.map((assessment) => assessment[field])),
-    ])),
-    problem_scale: median(assessments.map((assessment) => assessment.problem_scale ?? 3)),
-  };
-
-  // Turn the community's 0–5 doubt score and the problem's 1–5 scale into a
-  // symmetric Beta prior. A larger or more uncertain problem begins with a
-  // wider prior. The algebra chooses alpha=beta so its normalized standard
-  // deviation matches the requested starting uncertainty.
-  const scale = clamp(medians.problem_scale, 1, 5);
-  const statedDoubt = medians.correctness_uncertainty / 5;
-  const scaleFactor = (scale - 1) / 4;
-  const priorUncertainty = clamp(0.1 + statedDoubt * 0.7 + scaleFactor * 0.2, 0.1, 0.98);
-  const symmetricShape = (3 / (priorUncertainty ** 2) - 1) / 2;
-  let alpha = symmetricShape;
-  let beta = symmetricShape;
+      median(currentAssessments.map((assessment) => assessment[field])),
+    ]),
+  );
+  // Map every discrete assessment before taking medians. For an even number of
+  // assessments, median() averages the two middle mapped values; this is
+  // deterministic and avoids inventing a meaning for half-level inputs.
+  const priorProbabilityCorrect = median(
+    currentAssessments.map((assessment) =>
+      confidenceProbability(assessment.confidence_correct),
+    ),
+  );
+  let alpha = priorProbabilityCorrect * PRIOR_CONCENTRATION;
+  let beta = (1 - priorProbabilityCorrect) * PRIOR_CONCENTRATION;
 
   // A conclusive review contributes bounded pseudo-observations in the
-  // direction of its verdict. An inconclusive review contributes only weak,
-  // symmetric evidence: it records work without pretending to resolve truth.
+  // direction of its verdict. Inconclusive work is recorded but does not
+  // pretend to supply evidence for or against correctness.
   for (const review of reviews) {
     const evidence = REVIEW_EVIDENCE[clamp(review.confidence, 0, 5)];
     if (review.verdict === "verified") alpha += evidence;
     else if (review.verdict === "refuted") beta += evidence;
-    else if (review.verdict === "inconclusive") {
-      alpha += evidence * 0.05;
-      beta += evidence * 0.05;
-    }
   }
 
-  const total = alpha + beta;
-  const probabilityCorrect = alpha / total;
-  const variance = (alpha * beta) / (total ** 2 * (total + 1));
-  const uncertainty = clamp(Math.sqrt(variance) / MAX_BETA_STANDARD_DEVIATION, 0, 1);
-  const impact = medians.community_impact / 5;
+  const probabilityCorrect = alpha / (alpha + beta);
+  const impactScore = round(
+    median(
+      currentAssessments.map((assessment) =>
+        impactWeight(assessment.community_impact),
+      ),
+    ),
+  );
+  const posteriorProbabilityCorrect = round(probabilityCorrect);
 
   return {
-    priority_score: round(impact * uncertainty * 100),
-    impact_score: round(impact),
-    correctness_uncertainty: round(uncertainty),
-    posterior_probability_correct: round(probabilityCorrect),
+    priority_score: round(impactScore * posteriorProbabilityCorrect * 100),
+    impact_score: impactScore,
+    posterior_probability_correct: posteriorProbabilityCorrect,
     posterior: { alpha: round(alpha), beta: round(beta) },
-    problem_scale: scale,
-    assessment_count: assessments.length,
+    assessment_count: currentAssessments.length,
     review_count: reviews.length,
     medians,
   };
@@ -90,5 +95,5 @@ function clamp(value, minimum, maximum) {
 }
 
 function round(value) {
-  return Math.round(value * 10_000) / 10_000;
+  return Math.round((value + Number.EPSILON) * 10_000) / 10_000;
 }

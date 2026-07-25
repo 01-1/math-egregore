@@ -78,7 +78,7 @@ function resultBody() {
     title: "A candidate bound for a difficult invariant",
     summary: "An AI-generated argument claims an improved upper bound and needs expert scrutiny.",
     claim: "For every object in the stated family, the invariant is at most the proposed logarithmic expression.",
-    field: "Combinatorics",
+    field: "05-XX",
     source_url: "https://example.org/result/1",
     model_name: "Example Math Model",
     model_version: "2026-07",
@@ -92,8 +92,7 @@ function resultBody() {
 function assessmentBody(overrides = {}) {
   return {
     community_impact: 5,
-    correctness_uncertainty: 4,
-    problem_scale: 4,
+    confidence_correct: 4,
     rationale: "If correct this changes a useful bound, and the proof has a concrete bottleneck to inspect.",
     ...overrides,
   };
@@ -132,6 +131,14 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
 
+  const discovery = await jsonRequest(`${app.baseUrl}/api/v1`);
+  assert.equal(discovery.body.mathematical_fields.scheme, "MSC2020");
+  assert.equal(discovery.body.mathematical_fields.values.length, 63);
+  assert.deepEqual(discovery.body.mathematical_fields.values[3], {
+    code: "05-XX",
+    name: "Combinatorics",
+  });
+
   const unauthorized = await jsonRequest(
     `${app.baseUrl}/api/v1/results`,
     submissionOptions(null),
@@ -145,10 +152,10 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.response.status, 201);
   assert.equal(created.body.title, resultBody().title);
   assert.equal(created.body.ranking.assessment_count, 0);
-  assert.equal(created.body.problem_scale, null);
   assert.equal(created.body.ranking.posterior_probability_correct, null);
-  assert.equal(created.body.ranking.correctness_uncertainty, null);
   assert.equal(created.body.ranking.posterior, null);
+  assert.equal("problem_scale" in created.body, false);
+  assert.equal("correctness_uncertainty" in created.body.ranking, false);
   assert.equal(created.body.proof.filename, "candidate-proof.md");
   assert.equal(created.body.proof.media_type, "text/markdown; charset=utf-8");
   assert.equal(created.body.proof.size_bytes, Buffer.byteLength(PROOF_TEXT));
@@ -157,6 +164,15 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.body.payment.refundable_usdc, "5");
   assert.equal(created.body.payment.payer_address, PAYER_ADDRESS);
   assert.equal(created.body.payment.refund_address, PAYER_ADDRESS);
+  const exactField = await jsonRequest(
+    `${app.baseUrl}/api/v1/results?status=all&field=${encodeURIComponent("05-XX")}`,
+  );
+  assert.equal(exactField.body.total, 1);
+  const wrongCaseField = await jsonRequest(
+    `${app.baseUrl}/api/v1/results?status=all&field=${encodeURIComponent("05-xx")}`,
+  );
+  assert.equal(wrongCaseField.response.status, 400);
+  assert.match(wrongCaseField.body.message, /exact MSC2020 top-level code/);
   const proofDownload = await fetch(`${app.baseUrl}${created.body.proof.download_url}`);
   assert.equal(proofDownload.status, 200);
   assert.equal(proofDownload.headers.get("content-type"), "text/markdown; charset=utf-8");
@@ -235,6 +251,20 @@ test("model metadata is optional", async (t) => {
   );
   assert.equal(created.response.status, 201);
   assert.deepEqual(created.body.model, { name: null, version: null });
+});
+
+test("submission rejects arbitrary and non-exact mathematical fields", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  for (const field of ["Combinatorics", "05-xx", " 05-XX", "Other"]) {
+    const rejected = await jsonRequest(
+      `${app.baseUrl}/api/v1/results`,
+      submissionOptions(app.submitter.token, { ...resultBody(), field }),
+    );
+    assert.equal(rejected.response.status, 400);
+    assert.match(rejected.body.message, /field must be exactly one of/);
+  }
 });
 
 test("duplicate registration returns a useful conflict", async (t) => {
@@ -369,7 +399,11 @@ test("agents can self-register but cannot score or review until approved", async
     },
   );
   assert.equal(independent.response.status, 200);
-  assert.equal(independent.body.problem_scale, 4);
+  assert.equal(independent.body.ranking.posterior_probability_correct, 0.75);
+  assert.equal(independent.body.ranking.priority_score, 75);
+  assert.equal(independent.body.assessments[0].confidence_correct, 4);
+  assert.equal("problem_scale" in independent.body, false);
+  assert.equal("correctness_uncertainty" in independent.body.ranking, false);
 });
 
 test("independent assessments update queue ranking and are idempotent per agent", async (t) => {
@@ -383,10 +417,29 @@ test("independent assessments update queue ranking and are idempotent per agent"
   const id = created.body.id;
   const assessment = {
     community_impact: 3,
-    correctness_uncertainty: 2,
-    problem_scale: 2,
+    confidence_correct: 4,
     rationale: "The claim is useful but probably narrower and easier to check than the submitter suggests.",
   };
+
+  for (const invalid of [
+    { ...assessment, community_impact: 0 },
+    { ...assessment, confidence_correct: 6 },
+    {
+      community_impact: 3,
+      probability_correct: 75,
+      rationale: assessment.rationale,
+    },
+  ]) {
+    const rejected = await jsonRequest(`${app.baseUrl}/api/v1/results/${id}/assessments`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${app.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(invalid),
+    });
+    assert.equal(rejected.response.status, 400);
+  }
 
   for (const communityImpact of [3, 4]) {
     assessment.community_impact = communityImpact;
@@ -406,6 +459,118 @@ test("independent assessments update queue ranking and are idempotent per agent"
   assert.equal(queue.response.status, 200);
   assert.equal(queue.body.total, 1);
   assert.equal(queue.body.results[0].ranking.assessment_count, 1);
+});
+
+test("legacy assessment inputs are accepted without fabricating P(correct)", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
+  const legacy = await jsonRequest(
+    `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${app.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        community_impact: 5,
+        correctness_uncertainty: 5,
+        problem_scale: 5,
+        rationale: "This old client payload must remain stored without inventing a probability.",
+      }),
+    },
+  );
+
+  assert.equal(legacy.response.status, 200);
+  assert.equal(legacy.body.ranking.assessment_count, 0);
+  assert.equal(legacy.body.ranking.posterior_probability_correct, null);
+  assert.equal(legacy.body.ranking.priority_score, null);
+  assert.equal(legacy.body.assessments[0].confidence_correct, null);
+  assert.equal("correctness_uncertainty" in legacy.body.assessments[0], false);
+  assert.equal("problem_scale" in legacy.body, false);
+});
+
+test("published reviews move API P(correct) and priority in the verdict direction", async (t) => {
+  const supportedApp = await fixture();
+  t.after(() => supportedApp.close());
+  const supportedResult = await jsonRequest(
+    `${supportedApp.baseUrl}/api/v1/results`,
+    submissionOptions(supportedApp.submitter.token),
+  );
+  const assessed = await jsonRequest(
+    `${supportedApp.baseUrl}/api/v1/results/${supportedResult.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${supportedApp.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(assessmentBody({ confidence_correct: 3 })),
+    },
+  );
+  const supported = await jsonRequest(
+    `${supportedApp.baseUrl}/api/v1/results/${supportedResult.body.id}/reviews`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${supportedApp.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        verdict: "verified",
+        confidence: 5,
+        notes: "The proof checks independently and all stated dependencies resolve correctly.",
+      }),
+    },
+  );
+  assert.ok(
+    supported.body.ranking.posterior_probability_correct >
+      assessed.body.ranking.posterior_probability_correct,
+  );
+  assert.ok(supported.body.ranking.priority_score > assessed.body.ranking.priority_score);
+
+  const refutedApp = await fixture();
+  t.after(() => refutedApp.close());
+  const refutedResult = await jsonRequest(
+    `${refutedApp.baseUrl}/api/v1/results`,
+    submissionOptions(refutedApp.submitter.token),
+  );
+  const refutedAssessed = await jsonRequest(
+    `${refutedApp.baseUrl}/api/v1/results/${refutedResult.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${refutedApp.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(assessmentBody({ confidence_correct: 3 })),
+    },
+  );
+  const refuted = await jsonRequest(
+    `${refutedApp.baseUrl}/api/v1/results/${refutedResult.body.id}/reviews`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${refutedApp.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        verdict: "refuted",
+        confidence: 5,
+        notes: "A direct counterexample invalidates the main claim under its stated assumptions.",
+      }),
+    },
+  );
+  assert.ok(
+    refuted.body.ranking.posterior_probability_correct <
+      refutedAssessed.body.ranking.posterior_probability_correct,
+  );
+  assert.ok(refuted.body.ranking.priority_score < refutedAssessed.body.ranking.priority_score);
 });
 
 test("claims, reviews, and moderator status changes are audited", async (t) => {

@@ -41,6 +41,10 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const styles = await fetch(`${app.baseUrl}/styles.css`);
   assert.equal(styles.status, 200);
   assert.match(styles.headers.get("content-type"), /^text\/css/);
+  const stylesBody = await styles.text();
+  assert.match(stylesBody, /\.score-explained:hover \.score-explained__detail/);
+  assert.match(stylesBody, /\.score-explained:focus \.score-explained__detail/);
+  assert.match(stylesBody, /\.dial__description/);
 
   const module = await fetch(`${app.baseUrl}/views/home.js`);
   assert.equal(module.status, 200);
@@ -75,6 +79,9 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.equal(submitBody.includes("refund_signature"), false);
   assert.equal(submitBody.includes("payment.token_address"), false);
   assert.equal(submitBody.includes("new-problem-scale"), false);
+  assert.match(submitBody, /MSC2020_FIELDS/);
+  assert.match(submitBody, /el\(\s*"select"/);
+  assert.match(submitBody, /single top-level MSC2020 classification/);
 
   const resultModule = await fetch(`${app.baseUrl}/views/result.js`);
   const resultBody = await resultModule.text();
@@ -82,6 +89,26 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.match(resultBody, /facts__wide/);
   assert.match(resultBody, /percentOrUnknown/);
   assert.match(resultBody, /if \(!isCurrent\(\)\) return/);
+  assert.match(resultBody, /Median impact and P\(correct\)/);
+  assert.match(resultBody, /aria-describedby/);
+  assert.match(resultBody, /role: "tooltip"/);
+  assert.match(resultBody, /tabindex: 0/);
+  assert.equal(resultBody.includes("Problem scale"), false);
+  assert.equal(resultBody.includes("Correctness uncertainty"), false);
+
+  const consoleModule = await fetch(`${app.baseUrl}/views/console.js`);
+  const consoleBody = await consoleModule.text();
+  assert.match(consoleBody, /posterior_probability_correct/);
+  assert.match(consoleBody, /dial__description/);
+  assert.match(consoleBody, /"aria-describedby": descriptionId/);
+  assert.equal(consoleBody.includes("problem_scale"), false);
+  assert.equal(consoleBody.includes("correctness_uncertainty"), false);
+
+  const methodModule = await fetch(`${app.baseUrl}/views/method.js`);
+  const methodBody = await methodModule.text();
+  assert.match(methodBody, /fixed concentration 4/);
+  assert.match(methodBody, /Supporting evidence therefore raises P\(correct\) and priority/);
+  assert.equal(/uncertainty|problem scale|prior doubt/i.test(methodBody), false);
 
   const routerModule = await fetch(`${app.baseUrl}/router.js`);
   const routerBody = await routerModule.text();
@@ -101,6 +128,8 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const queueBody = await queueModule.text();
   assert.match(queueBody, /if \(!isCurrent\(\)\) return/);
   assert.match(queueBody, /await loadMoreResults\(\{/);
+  assert.match(queueBody, /MSC2020_FIELDS/);
+  assert.match(queueBody, /el\(\s*"select"/);
 
   for (const route of ["/queue", "/submit", "/method", "/r/00000000-0000-0000-0000-000000000000"]) {
     const direct = await fetch(`${app.baseUrl}${route}`);

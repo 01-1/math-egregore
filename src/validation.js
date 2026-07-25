@@ -1,4 +1,4 @@
-import { ASSESSMENT_FIELDS } from "./ranking.js";
+import { isMathematicalField, MATHEMATICAL_FIELDS } from "../public/fields.js";
 
 export class ValidationError extends Error {
   constructor(message, details = undefined) {
@@ -14,7 +14,7 @@ export function validateResult(input) {
     title: text(input.title, "title", 8, 180),
     summary: text(input.summary, "summary", 20, 1_000),
     claim: text(input.claim, "claim", 20, 20_000),
-    field: text(input.field, "field", 2, 100),
+    field: mathematicalField(input.field),
     source_url: optionalUrl(input.source_url, "source_url"),
     model_name: optionalText(input.model_name, "model_name", 120),
     model_version: optionalText(input.model_version, "model_version", 120),
@@ -47,12 +47,41 @@ export function validateRegistration(input) {
 
 export function validateAssessment(input) {
   assertObject(input, "assessment");
-  const assessment = {};
-  for (const field of ASSESSMENT_FIELDS) {
-    assessment[field] = integer(input[field], field, 0, 5);
+  const isLegacy =
+    input.confidence_correct === undefined &&
+    input.correctness_uncertainty !== undefined;
+  const assessment = {
+    community_impact: integer(
+      input.community_impact,
+      "community_impact",
+      isLegacy ? 0 : 1,
+      5,
+    ),
+    rationale: text(input.rationale, "rationale", 20, 2_000),
+  };
+  if (input.confidence_correct !== undefined) {
+    assessment.confidence_correct = integer(
+      input.confidence_correct,
+      "confidence_correct",
+      1,
+      5,
+    );
+  } else if (isLegacy) {
+    // Compatibility only: preserve the old score when an upgraded database has
+    // its legacy column, but never reinterpret it as a probability.
+    assessment.confidence_correct = null;
+    assessment.legacy_correctness_uncertainty = integer(
+      input.correctness_uncertainty,
+      "correctness_uncertainty",
+      0,
+      5,
+    );
+    if (input.problem_scale !== undefined) {
+      assessment.legacy_problem_scale = integer(input.problem_scale, "problem_scale", 1, 5);
+    }
+  } else {
+    throw new ValidationError("confidence_correct must be a whole level from 1 to 5.");
   }
-  assessment.problem_scale = integer(input.problem_scale, "problem_scale", 1, 5);
-  assessment.rationale = text(input.rationale, "rationale", 20, 2_000);
   return assessment;
 }
 
@@ -98,6 +127,15 @@ function assertObject(value, name) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ValidationError(`${name} must be a JSON object.`);
   }
+}
+
+function mathematicalField(value) {
+  if (!isMathematicalField(value)) {
+    throw new ValidationError(
+      `field must be exactly one of: ${MATHEMATICAL_FIELDS.join(", ")}.`,
+    );
+  }
+  return value;
 }
 
 function text(value, name, minimum, maximum) {

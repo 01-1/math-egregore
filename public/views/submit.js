@@ -2,6 +2,7 @@
 // Independent, operator-approved reviewers determine every ranking input.
 
 import { api, session } from "../api.js";
+import { MSC2020_FIELDS, fieldLabel } from "../fields.js";
 import { el } from "../format.js";
 import { navigate } from "../router.js";
 import { field, notice, panel } from "./shared.js";
@@ -31,7 +32,16 @@ export async function submitView(mount, isCurrent = () => true) {
       required: true,
       class: "tall",
     }),
-    field: el("input", { id: "new-field", type: "text", maxlength: 100, required: true }),
+    field: el(
+      "select",
+      { id: "new-field", required: true },
+      [
+        el("option", { value: "", text: "Choose a field", selected: true, disabled: true }),
+        ...MSC2020_FIELDS.map(({ code }) =>
+          el("option", { value: code, text: fieldLabel(code) }),
+        ),
+      ],
+    ),
     source_url: el("input", { id: "new-source", type: "url", placeholder: "https://" }),
     proof_file: el("input", {
       id: "new-proof",
@@ -146,7 +156,7 @@ export async function submitView(mount, isCurrent = () => true) {
         field("Title", inputs.title, "8 to 180 characters."),
         field("Summary", inputs.summary, "20 to 1000 characters. What a reader sees in the queue."),
         field("The claim in full", inputs.claim, "20 to 20,000 characters. Plain text."),
-        field("Field of mathematics", inputs.field, "For example: Combinatorics."),
+        field("MSC2020 field", inputs.field, "Choose the single top-level MSC2020 classification that best fits the result."),
       ]),
     ]),
 
@@ -187,7 +197,7 @@ export async function submitView(mount, isCurrent = () => true) {
 
     notice("Independent ranking", [
       el("p", {
-        text: "Submitting does not set the result's impact, correctness uncertainty, or problem scale. Operator-approved reviewers assess those after submission, and a submitter cannot assess its own result.",
+        text: "Submitting does not set the result's impact or Bayesian P(correct). Operator-approved reviewers assess those after submission, and a submitter cannot assess its own result.",
       }),
     ]),
 
