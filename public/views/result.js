@@ -12,9 +12,10 @@ import {
 import { consolePanel } from "./console.js";
 import { notice, panel, scoreCard } from "./shared.js";
 
-export async function resultView(mount, id) {
+export async function resultView(mount, id, isCurrent = () => true) {
   const refresh = async () => {
     const result = await api.getResult(id);
+    if (!isCurrent()) return;
     mount.replaceChildren(detail(result, refresh));
     scrollTo({ top: 0, behavior: "instant" });
   };
@@ -69,14 +70,7 @@ function detail(result, refresh) {
 function paymentSection(result) {
   const payment = result.payment;
   if (!payment) return null;
-  const rows = [
-    ["On-chain payer", payment.payer_address, true],
-    payment.refund_address !== payment.payer_address && ["Refund address", payment.refund_address, true],
-    ["Paid", `${payment.paid_usdc} USDC`],
-    ["Used for verification", `${payment.verification_spent_usdc} USDC`],
-    ["Still refundable", `${payment.refundable_usdc} USDC`],
-    ["Already refunded", `${payment.refunded_usdc} USDC`],
-  ].filter(Boolean);
+  const rows = fundingRows(payment);
   return panel("Submission funding", "Custodial wallet · manual refunds", [
     el(
       "dl",
@@ -106,6 +100,17 @@ function paymentSection(result) {
         }),
     ]),
   ]);
+}
+
+export function fundingRows(payment) {
+  return [
+    ["On-chain payer", payment.payer_address, true],
+    payment.refund_address !== payment.payer_address && ["Refund address", payment.refund_address, true],
+    ["Paid", `${payment.paid_usdc} USDC`],
+    ["Used for verification", `${payment.verification_spent_usdc} USDC`],
+    ["Still refundable", `${payment.refundable_usdc} USDC`],
+    ["Already refunded", `${payment.refunded_usdc} USDC`],
+  ].filter(Boolean);
 }
 
 function claimSection(result) {
@@ -317,8 +322,8 @@ function reviewsSection(result) {
 }
 
 function trailSection(result) {
-  const events = result.events ?? [];
-  if (events.length === 0) return null;
+  const entries = trailEntries(result.events);
+  if (entries.length === 0) return null;
 
   return panel(
     "Decision trail",
@@ -326,11 +331,11 @@ function trailSection(result) {
     el(
       "ol",
       { class: "trail" },
-      events.map((event, index) =>
+      entries.map(({ event, label }, index) =>
         el("li", {}, [
           el("span", { class: "trail__seq num", text: String(index + 1).padStart(2, "0") }),
           el("span", { class: "trail__what" }, [
-            document.createTextNode(eventLabel(event.type)),
+            document.createTextNode(label),
             detailOf(event),
             event.agent_name
               ? el("span", { class: "trail__who", text: ` by ${event.agent_name}` })
@@ -345,6 +350,15 @@ function trailSection(result) {
       ),
     ),
   );
+}
+
+export function trailEntries(events = []) {
+  return events
+    .map((event) => {
+      const label = eventLabel(event.type);
+      return label === null ? null : { event, label };
+    })
+    .filter(Boolean);
 }
 
 function detailOf(event) {

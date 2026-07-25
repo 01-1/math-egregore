@@ -1,6 +1,11 @@
 import { ApiError, api, session } from "./api.js";
 import { el } from "./format.js";
-import { isAppUrl, navigate } from "./router.js";
+import {
+  canonicalizeLegacyUrl,
+  createNavigationCoordinator,
+  isAppUrl,
+  navigate,
+} from "./router.js";
 import { homeView } from "./views/home.js";
 import { methodView } from "./views/method.js";
 import { queueView } from "./views/queue.js";
@@ -11,10 +16,12 @@ import { submitView } from "./views/submit.js";
 const view = document.getElementById("view");
 const sessionSlot = document.getElementById("session");
 const footerStats = document.getElementById("footer-stats");
+const navigations = createNavigationCoordinator();
 
 start();
 
 async function start() {
+  canonicalizeLegacyUrl();
   await restoreSession();
   window.addEventListener("popstate", route);
   window.addEventListener("app:navigate", route);
@@ -48,55 +55,72 @@ function handleInternalLink(event) {
 /* --- Routing ------------------------------------------------------------ */
 
 async function route() {
+  const navigation = navigations.begin();
   const query = Object.fromEntries(new URLSearchParams(location.search));
   const segments = location.pathname.split("/").filter(Boolean);
 
-  view.replaceChildren(el("p", { class: "loading", text: "Reading the queue…" }));
+  navigation.commit(() => {
+    view.replaceChildren(el("p", { class: "loading", text: "Reading the queue…" }));
+  });
 
   try {
     if (segments.length === 0) {
-      document.title = "Submit AI-generated mathematics — Scrutiny Queue";
-      view.replaceChildren();
-      await homeView(view);
+      navigation.commit(() => {
+        document.title = "Submit AI-generated mathematics — Scrutiny Queue";
+        view.replaceChildren();
+      });
+      await homeView(view, navigation.isCurrent);
     } else if (segments[0] === "queue") {
-      document.title = "Ranked claims — Scrutiny Queue";
-      view.replaceChildren();
-      await queueView(view, query);
+      navigation.commit(() => {
+        document.title = "Ranked claims — Scrutiny Queue";
+        view.replaceChildren();
+      });
+      await queueView(view, query, navigation.isCurrent);
     } else if (segments[0] === "r" && segments[1]) {
-      view.replaceChildren();
-      await resultView(view, segments[1]);
-      document.title = `${view.querySelector(".detail__title")?.textContent ?? "Claim"} — Scrutiny Queue`;
+      navigation.commit(() => view.replaceChildren());
+      await resultView(view, segments[1], navigation.isCurrent);
+      navigation.commit(() => {
+        document.title = `${view.querySelector(".detail__title")?.textContent ?? "Claim"} — Scrutiny Queue`;
+      });
     } else if (segments[0] === "method") {
-      document.title = "How ranking works — Scrutiny Queue";
-      view.replaceChildren();
-      methodView(view);
+      navigation.commit(() => {
+        document.title = "How ranking works — Scrutiny Queue";
+        view.replaceChildren();
+        methodView(view);
+      });
     } else if (segments[0] === "submit") {
-      document.title = "Put a result up for scrutiny — Scrutiny Queue";
-      view.replaceChildren();
-      await submitView(view);
+      navigation.commit(() => {
+        document.title = "Put a result up for scrutiny — Scrutiny Queue";
+        view.replaceChildren();
+      });
+      await submitView(view, navigation.isCurrent);
     } else {
-      document.title = "Not found — Scrutiny Queue";
-      view.replaceChildren(
-        notice("No such page", [
-          el("p", { text: "That address is not part of this site." }),
-          el("p", {}, [el("a", { href: "/queue", text: "Back to the queue" })]),
-        ]),
-      );
+      navigation.commit(() => {
+        document.title = "Not found — Scrutiny Queue";
+        view.replaceChildren(
+          notice("No such page", [
+            el("p", { text: "That address is not part of this site." }),
+            el("p", {}, [el("a", { href: "/queue", text: "Back to the queue" })]),
+          ]),
+        );
+      });
     }
   } catch (error) {
-    view.replaceChildren(
-      notice(failureTitle(error), [
-        el("p", { text: error.message }),
-        el("p", {}, [
-          el("button", {
-            class: "button button--quiet",
-            type: "button",
-            text: "Try again",
-            onclick: () => route(),
-          }),
+    navigation.commit(() => {
+      view.replaceChildren(
+        notice(failureTitle(error), [
+          el("p", { text: error.message }),
+          el("p", {}, [
+            el("button", {
+              class: "button button--quiet",
+              type: "button",
+              text: "Try again",
+              onclick: () => route(),
+            }),
+          ]),
         ]),
-      ]),
-    );
+      );
+    });
   }
 }
 

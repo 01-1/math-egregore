@@ -1,8 +1,9 @@
 import { api } from "../api.js";
 import { el } from "../format.js";
 
-export async function homeView(mount) {
+export async function homeView(mount, isCurrent = () => true) {
   const payment = await api.paymentTerms().catch(() => null);
+  if (!isCurrent()) return;
   const fee = payment ? `${payment.fee_usdc} USDC on ${payment.network}` : "USDC on Base";
 
   mount.append(

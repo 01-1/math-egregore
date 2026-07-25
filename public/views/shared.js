@@ -40,14 +40,16 @@ export function scoreCard(result) {
           el("p", { class: "eyebrow", text: "Priority" }),
           el("p", {
             class: "glyph-card__score num",
-            text: scored ? score(ranking.priority_score) : "—",
+            text: scored ? score(ranking.priority_score) : "Unknown",
           }),
         ]),
-        el("p", { class: "glyph-card__scale" }, [
-          document.createTextNode("of 100"),
-          el("br"),
-          document.createTextNode("impact × uncertainty"),
-        ]),
+        scored
+          ? el("p", { class: "glyph-card__scale" }, [
+              document.createTextNode("of 100"),
+              el("br"),
+              document.createTextNode("impact × uncertainty"),
+            ])
+          : el("p", { class: "glyph-card__scale", text: "Awaiting assessment" }),
       ]),
       weightGlyph(ranking, { detailed: true, assessments: result.assessments ?? [] }),
       legend(ranking),
@@ -73,7 +75,7 @@ function legend(ranking) {
       el("div", { class: "glyph-legend__item", style: "flex: 1 1 0" }, [
         el("span", {
           class: "glyph-legend__value num",
-          text: value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`,
+          text: value === null || value === undefined ? "Unknown" : `${Math.round(value * 100)}%`,
         }),
         el("span", { class: "glyph-legend__name", text: label }),
       ]),

@@ -2,6 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { describeRanking } from "../public/glyph.js";
 
+test("an unassessed ranking is described as unknown rather than zero", () => {
+  assert.equal(
+    describeRanking({
+      priority_score: null,
+      impact_score: null,
+      correctness_uncertainty: null,
+      assessment_count: 0,
+    }),
+    "Priority, impact, and uncertainty are unknown until an assessment is recorded.",
+  );
+});
+
 test("a live score preview derives priority when the saved score is not available yet", () => {
   assert.equal(
     describeRanking({

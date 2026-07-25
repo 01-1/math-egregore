@@ -539,6 +539,14 @@ input[type="range"] {
   stroke-dasharray: 2.2 1.6;
 }
 
+.glyph__unknown {
+  fill: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 6px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .glyph__age {
   fill: var(--state);
   fill-opacity: 0.3;

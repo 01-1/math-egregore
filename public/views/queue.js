@@ -17,7 +17,7 @@ const FILTERS = [
   ["withdrawn", "Withdrawn"],
 ];
 
-export async function queueView(mount, query) {
+export async function queueView(mount, query, isCurrent = () => true) {
   const status = FILTERS.some(([value]) => value === query.status) ? query.status : "active";
   const field = query.field ?? "";
 
@@ -28,6 +28,7 @@ export async function queueView(mount, query) {
   // every agent's staircase in the glyph, and the newest rationale in words.
   let top = loaded[0] ?? null;
   if (top) top = await api.getResult(top.id).catch(() => top);
+  if (!isCurrent()) return;
 
   const hero = el("div");
   const controls = filterBar(status, field, page.total);

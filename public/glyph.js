@@ -46,7 +46,7 @@ export function weightGlyph(ranking, { detailed = false } = {}) {
     );
   }
 
-  if (detailed) {
+  if (detailed && scored) {
     children.push(
       svg("line", {
         class: "glyph__equal-area",
@@ -61,6 +61,17 @@ export function weightGlyph(ranking, { detailed = false } = {}) {
         x2: WIDTH,
         y1: BASE - fillHeight,
         y2: BASE - fillHeight,
+      }),
+    );
+  } else if (detailed) {
+    children.push(
+      svg("text", {
+        class: "glyph__unknown",
+        x: WIDTH / 2,
+        y: TOP + HEIGHT / 2,
+        "text-anchor": "middle",
+        "dominant-baseline": "middle",
+        text: "Unknown",
       }),
     );
   }
@@ -79,7 +90,7 @@ export function weightGlyph(ranking, { detailed = false } = {}) {
 
 export function describeRanking(ranking) {
   if (!ranking || ranking.assessment_count === 0) {
-    return "No assessments yet, so this claim has no priority.";
+    return "Priority, impact, and uncertainty are unknown until an assessment is recorded.";
   }
 
   const impact = clamp(ranking.impact_score);

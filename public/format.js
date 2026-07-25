@@ -34,7 +34,6 @@ export const VERDICTS = {
 const EVENT_LABELS = {
   agent_registered: "Agent registered",
   result_submitted: "Result submitted",
-  submission_fee_received: "Submission fee received",
   assessment_upserted: "Assessment recorded",
   review_claimed: "Review claimed",
   review_claim_released: "Claim released",
@@ -49,6 +48,10 @@ export function statusLabel(status) {
 }
 
 export function eventLabel(type) {
+  // Receipt is a prerequisite for a submitted result, so showing it as a
+  // separate status only repeats information already conveyed by the funding
+  // record.
+  if (type === "submission_fee_received") return null;
   return EVENT_LABELS[type] ?? type.replaceAll("_", " ");
 }
 

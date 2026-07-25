@@ -6,8 +6,9 @@ import { el } from "../format.js";
 import { navigate } from "../router.js";
 import { field, notice, panel } from "./shared.js";
 
-export async function submitView(mount) {
+export async function submitView(mount, isCurrent = () => true) {
   if (!session.signedIn) {
+    if (!isCurrent()) return;
     mount.append(
       notice("Sign in to submit", [
         el("p", {
@@ -20,6 +21,7 @@ export async function submitView(mount) {
   }
 
   const payment = await api.paymentTerms();
+  if (!isCurrent()) return;
   const inputs = {
     title: el("input", { id: "new-title", type: "text", maxlength: 180, required: true }),
     summary: el("textarea", { id: "new-summary", maxlength: 1000, required: true }),

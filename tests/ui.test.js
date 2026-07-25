@@ -48,6 +48,7 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const moduleBody = await module.text();
   assert.match(moduleBody, /Using this website/);
   assert.match(moduleBody, /Using the agent API/);
+  assert.match(moduleBody, /if \(!isCurrent\(\)\) return/);
   assert.match(moduleBody, /verified payer address/);
   assert.match(moduleBody, /not recorded as verification spending/);
 
@@ -60,6 +61,7 @@ test("the web interface is served with a script-restricting policy", async (t) =
 
   const submitModule = await fetch(`${app.baseUrl}/views/submit.js`);
   const submitBody = await submitModule.text();
+  assert.match(submitBody, /if \(!isCurrent\(\)\) return/);
   assert.match(submitBody, /type: "file"/);
   assert.match(submitBody, /Proof file required/);
   assert.match(submitBody, /Model", inputs\.model_name, "Optional/);
@@ -75,16 +77,24 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.match(resultBody, /facts facts--funding/);
   assert.match(resultBody, /facts__wide/);
   assert.match(resultBody, /percentOrUnknown/);
+  assert.match(resultBody, /if \(!isCurrent\(\)\) return/);
 
   const routerModule = await fetch(`${app.baseUrl}/router.js`);
   const routerBody = await routerModule.text();
   assert.match(routerBody, /history\.pushState/);
+  assert.match(routerBody, /history\.replaceState/);
   assert.match(routerBody, /app:navigate/);
+  assert.match(routerBody, /createNavigationCoordinator/);
 
   const appModule = await fetch(`${app.baseUrl}/app.js`);
   const appBody = await appModule.text();
   assert.match(appBody, /handleInternalLink/);
   assert.match(appBody, /event\.preventDefault/);
+  assert.match(appBody, /canonicalizeLegacyUrl/);
+  assert.match(appBody, /navigation\.commit/);
+
+  const queueModule = await fetch(`${app.baseUrl}/views/queue.js`);
+  assert.match(await queueModule.text(), /if \(!isCurrent\(\)\) return/);
 
   for (const route of ["/queue", "/submit", "/method", "/r/00000000-0000-0000-0000-000000000000"]) {
     const direct = await fetch(`${app.baseUrl}${route}`);
