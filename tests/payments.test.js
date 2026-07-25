@@ -11,10 +11,8 @@ import {
 
 const recipient = "0x160C18De662440d50a989010e1cEFdE57806dFae";
 const payer = "0x1111111111111111111111111111111111111111";
-const refundAddress = "0x3333333333333333333333333333333333333333";
 const txHash = `0x${"12".repeat(32)}`;
 const payerSignature = `0x${"34".repeat(65)}`;
-const refundSignature = `0x${"56".repeat(65)}`;
 const agentId = "550e8400-e29b-41d4-a716-446655440000";
 const transferTopic =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -32,16 +30,14 @@ test("a confirmed native USDC transfer is accepted", async () => {
   const payment = await verifier.verifySubmission(txHash, {
     agentId,
     payerAddress: payer,
-    refundAddress,
     payerSignature,
-    refundSignature,
   });
 
   assert.equal(payment.tx_hash, txHash);
   assert.equal(payment.payer_address, payer);
-  assert.equal(payment.refund_address, refundAddress);
+  assert.equal(payment.refund_address, payer);
   assert.equal(payment.payer_signature, payerSignature);
-  assert.equal(payment.refund_signature, refundSignature);
+  assert.equal(payment.refund_signature, payerSignature);
   assert.equal(payment.recipient_address, recipient.toLowerCase());
   assert.equal(payment.amount_base_units, "5000000");
   assert.equal(payment.confirmed_block, 100);
@@ -62,9 +58,7 @@ test("the verifier rejects a receipt without the required transfer", async () =>
       verifier.verifySubmission(txHash, {
         agentId,
         payerAddress: payer,
-        refundAddress,
         payerSignature,
-        refundSignature,
       }),
     (error) => error instanceof PaymentError && error.code === "payment_not_found",
   );
@@ -77,24 +71,20 @@ test("the verifier waits for the configured confirmation count", async () => {
       verifier.verifySubmission(txHash, {
         agentId,
         payerAddress: payer,
-        refundAddress,
         payerSignature,
-        refundSignature,
       }),
     (error) => error instanceof PaymentError && error.code === "payment_pending",
   );
 });
 
-test("a refund address without a valid signature is rejected", async () => {
+test("a payer address without a valid signature is rejected", async () => {
   const verifier = fixtureVerifier({ validSignature: false });
   await assert.rejects(
     () =>
       verifier.verifySubmission(txHash, {
         agentId,
         payerAddress: payer,
-        refundAddress,
         payerSignature,
-        refundSignature,
       }),
     (error) => error instanceof PaymentError && error.code === "invalid_payment_signature",
   );
@@ -108,9 +98,7 @@ test("the declared payer must match the USDC Transfer sender", async () => {
       verifier.verifySubmission(txHash, {
         agentId,
         payerAddress: otherPayer,
-        refundAddress,
         payerSignature,
-        refundSignature,
       }),
     (error) => error instanceof PaymentError && error.code === "payment_not_found",
   );
@@ -148,18 +136,14 @@ function fixtureVerifier({
     confirmations: 6,
     fetchImpl,
     verifyMessageImpl: async ({ address, message, signature: suppliedSignature }) => {
-      assert.ok(address === authorizedPayer || address === refundAddress);
-      assert.equal(
-        suppliedSignature,
-        address === authorizedPayer ? payerSignature : refundSignature,
-      );
+      assert.equal(address, authorizedPayer);
+      assert.equal(suppliedSignature, payerSignature);
       assert.equal(
         message,
         buildPaymentAuthorizationMessage({
           agentId,
           txHash,
           payerAddress: authorizedPayer,
-          refundAddress,
         }),
       );
       return validSignature;

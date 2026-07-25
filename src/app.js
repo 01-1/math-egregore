@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, extname, join, resolve } from "node:path";
+import busboy from "busboy";
 import { buildPaymentAuthorizationMessage, PaymentError } from "./payments.js";
 import {
   ValidationError,
@@ -14,7 +15,15 @@ import {
 } from "./validation.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+const MAX_SUBMISSION_BYTES = MAX_PROOF_BYTES + MAX_BODY_BYTES + 64 * 1024;
 const OPENAPI_DOCUMENT = readFileSync(resolve("openapi.yaml"), "utf8");
+const PROOF_TYPES = {
+  ".pdf": "application/pdf",
+  ".tex": "text/x-tex; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 const UI_CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -42,12 +51,14 @@ export function createApp({ database, config = {} }) {
     readLimit: config.readLimit ?? 180,
     writeLimit: config.writeLimit ?? 60,
     paymentVerifier: config.paymentVerifier ?? null,
+    proofDirectory: resolve(config.proofDirectory || "./data/proofs"),
   };
   const rateLimits = new Map();
 
   return async function app(request, response) {
     const requestId = randomUUID();
     const startedAt = Date.now();
+    let route = null;
     setHeaders(response, requestId, settings.corsOrigin);
 
     try {
@@ -62,7 +73,7 @@ export function createApp({ database, config = {} }) {
         if (served) return served;
       }
 
-      const route = matchRoute(request.method === "HEAD" ? "GET" : request.method, url.pathname);
+      route = matchRoute(request.method === "HEAD" ? "GET" : request.method, url.pathname);
       if (!route) return send(response, 404, { error: "not_found", request_id: requestId });
 
       const ip = clientIp(request, settings.trustProxy);
@@ -104,6 +115,7 @@ export function createApp({ database, config = {} }) {
           registration: "/api/v1/agents/register",
           payment: "/api/v1/payment",
           payment_authorization: "/api/v1/payment/message",
+          proof_download_template: "/api/v1/results/{id}/proof",
         });
       }
       if (route.name === "register_agent") {
@@ -138,7 +150,6 @@ export function createApp({ database, config = {} }) {
             agentId: agent.id,
             txHash: input.payment_tx_hash,
             payerAddress: input.payer_address,
-            refundAddress: input.refund_address,
           }),
           agent_id: agent.id,
           ...input,
@@ -169,8 +180,15 @@ export function createApp({ database, config = {} }) {
           ? send(response, 200, result)
           : send(response, 404, { error: "result_not_found", request_id: requestId });
       }
+      if (route.name === "get_proof") {
+        const proof = database.getProof(params.id);
+        return proof
+          ? sendProof(request, response, settings.proofDirectory, proof)
+          : send(response, 404, { error: "proof_not_found", request_id: requestId });
+      }
       if (route.name === "create_result") {
-        const input = validateResult(await readJson(request));
+        const submission = await readSubmission(request);
+        const input = validateResult(submission.metadata);
         if (!settings.paymentVerifier) {
           return send(response, 503, { error: "payments_not_configured", request_id: requestId });
         }
@@ -184,20 +202,44 @@ export function createApp({ database, config = {} }) {
         const payment = await settings.paymentVerifier.verifySubmission(input.payment_tx_hash, {
           agentId: agent.id,
           payerAddress: input.payer_address,
-          refundAddress: input.refund_address,
           payerSignature: input.payer_signature,
-          refundSignature: input.refund_signature,
         });
-        const result = database.createResult(agent, input, payment);
+        const resultId = randomUUID();
+        const storedName = `${resultId}${submission.proof.extension}`;
+        const proof = {
+          filename: submission.proof.filename,
+          media_type: submission.proof.mediaType,
+          size_bytes: submission.proof.body.length,
+          sha256: createHash("sha256").update(submission.proof.body).digest("hex"),
+          stored_name: storedName,
+        };
+        mkdirSync(settings.proofDirectory, { recursive: true, mode: 0o700 });
+        const proofPath = join(settings.proofDirectory, storedName);
+        writeFileSync(proofPath, submission.proof.body, { flag: "wx", mode: 0o600 });
+        let result;
+        try {
+          result = database.createResult(agent, input, payment, { id: resultId, proof });
+        } catch (error) {
+          unlinkSync(proofPath);
+          throw error;
+        }
         response.setHeader("Location", `/api/v1/results/${result.id}`);
         return send(response, 201, result);
       }
       if (route.name === "upsert_assessment") {
         const input = validateAssessment(await readJson(request));
         const result = database.upsertAssessment(params.id, agent, input);
-        return result
-          ? send(response, 200, result)
-          : send(response, 404, { error: "result_not_found", request_id: requestId });
+        if (result === "not_found") {
+          return send(response, 404, { error: "result_not_found", request_id: requestId });
+        }
+        if (result === "self_assessment_forbidden") {
+          return send(response, 403, {
+            error: result,
+            message: "A submitter cannot assess or set the problem scale of its own result.",
+            request_id: requestId,
+          });
+        }
+        return send(response, 200, result);
       }
       if (route.name === "create_claim") {
         const input = validateClaim(await readJson(request));
@@ -243,8 +285,16 @@ export function createApp({ database, config = {} }) {
           request_id: requestId,
         });
       }
-      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
-        return send(response, 409, { error: "conflict", message: "That value is already in use.", request_id: requestId });
+      if (error.errcode === 2067 || /UNIQUE constraint failed:/i.test(error.message)) {
+        const duplicateAgentName =
+          route?.name === "register_agent" && /agents\.name|UNIQUE constraint failed: agents\.name/i.test(error.message);
+        return send(response, 409, {
+          error: duplicateAgentName ? "agent_name_taken" : "conflict",
+          message: duplicateAgentName
+            ? "That agent name is already registered. Choose another name or sign in with its token."
+            : "That value is already in use.",
+          request_id: requestId,
+        });
       }
       console.error(JSON.stringify({
         level: "error",
@@ -287,6 +337,9 @@ function matchRoute(method, path) {
   if (match && method === "GET") return { name: "get_result", params: { id: match[1] } };
   if (match && method === "PATCH") return { name: "update_status", auth: "moderator", params: { id: match[1] } };
 
+  match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/proof$/);
+  if (match && method === "GET") return { name: "get_proof", params: { id: match[1] } };
+
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/assessments$/);
   if (match && method === "PUT") return { name: "upsert_assessment", auth: "reviewer", params: { id: match[1] } };
 
@@ -300,6 +353,7 @@ function matchRoute(method, path) {
 
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/reviews$/);
   if (match && method === "POST") return { name: "create_review", auth: "reviewer", params: { id: match[1] } };
+
   return null;
 }
 
@@ -372,6 +426,154 @@ async function readJson(request) {
   } catch {
     throw new ValidationError("Request body must contain valid JSON.");
   }
+}
+
+async function readSubmission(request) {
+  const contentType = request.headers["content-type"] ?? "";
+  if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
+    throw new ValidationError(
+      "Content-Type must be multipart/form-data with one metadata field and one proof file.",
+    );
+  }
+  const contentLength = Number(request.headers["content-length"]);
+  if (Number.isFinite(contentLength) && contentLength > MAX_SUBMISSION_BYTES) {
+    throw new ValidationError("Submission exceeds the 5 MiB proof-file limit.");
+  }
+
+  let parser;
+  try {
+    parser = busboy({
+      headers: request.headers,
+      limits: {
+        fileSize: MAX_PROOF_BYTES,
+        files: 1,
+        fields: 1,
+        parts: 3,
+        fieldSize: MAX_BODY_BYTES,
+      },
+    });
+  } catch {
+    throw new ValidationError("The multipart submission boundary is invalid.");
+  }
+
+  return new Promise((resolveSubmission, rejectSubmission) => {
+    let metadataText = null;
+    let proofUpload = null;
+    let failure = null;
+
+    const fail = (message) => {
+      failure ??= new ValidationError(message);
+    };
+
+    parser.on("field", (name, value, info) => {
+      if (name !== "metadata" || metadataText !== null) {
+        fail("Submission must contain exactly one metadata field.");
+        return;
+      }
+      if (info.valueTruncated) {
+        fail("Submission metadata exceeds 64 KiB.");
+        return;
+      }
+      metadataText = value;
+    });
+
+    parser.on("file", (name, stream, info) => {
+      if (name !== "proof" || proofUpload !== null) {
+        fail("Submission must contain exactly one proof file.");
+        stream.resume();
+        return;
+      }
+      const chunks = [];
+      let truncated = false;
+      proofUpload = { pending: true };
+      stream.on("limit", () => {
+        truncated = true;
+        fail("Proof file exceeds 5 MiB.");
+      });
+      stream.on("data", (chunk) => chunks.push(chunk));
+      stream.on("error", () => fail("The proof file could not be read."));
+      stream.on("close", () => {
+        if (!truncated) {
+          try {
+            proofUpload = validateProofUpload(info.filename, Buffer.concat(chunks));
+          } catch (error) {
+            failure ??= error;
+          }
+        }
+      });
+    });
+
+    parser.on("filesLimit", () => fail("Submission must contain exactly one proof file."));
+    parser.on("fieldsLimit", () => fail("Submission must contain exactly one metadata field."));
+    parser.on("partsLimit", () => fail("Submission contains too many multipart parts."));
+    parser.on("error", () => fail("The multipart submission could not be read."));
+    parser.on("close", () => {
+      if (failure) return rejectSubmission(failure);
+      if (metadataText === null) {
+        return rejectSubmission(new ValidationError("Submission metadata is required."));
+      }
+      if (!proofUpload || proofUpload.pending) {
+        return rejectSubmission(new ValidationError("A proof file is required."));
+      }
+      let metadata;
+      try {
+        metadata = JSON.parse(metadataText);
+      } catch {
+        return rejectSubmission(new ValidationError("The metadata field must contain valid JSON."));
+      }
+      return resolveSubmission({ metadata, proof: proofUpload });
+    });
+
+    request.pipe(parser);
+  });
+}
+
+function validateProofUpload(rawFilename, body) {
+  const filename = basename(String(rawFilename || ""))
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+  if (!filename || filename.length > 180) {
+    throw new ValidationError("Proof filename must be between 1 and 180 characters.");
+  }
+  if (body.length === 0) throw new ValidationError("Proof file cannot be empty.");
+
+  const extension = extname(filename).toLowerCase();
+  const mediaType = PROOF_TYPES[extension];
+  if (!mediaType) {
+    throw new ValidationError("Proof file must be PDF, TeX, Markdown, or plain text.");
+  }
+  if (extension === ".pdf" && !body.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+    throw new ValidationError("The uploaded .pdf file does not have a PDF header.");
+  }
+  if (extension !== ".pdf") {
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(body);
+    } catch {
+      throw new ValidationError("Text proof files must contain valid UTF-8.");
+    }
+    if (body.includes(0)) throw new ValidationError("Text proof files cannot contain null bytes.");
+  }
+  return { filename, extension, mediaType, body };
+}
+
+function sendProof(request, response, proofDirectory, proof) {
+  if (!/^[0-9a-f-]{36}\.(?:pdf|tex|md|txt)$/.test(proof.stored_name)) {
+    throw new Error("Stored proof filename is invalid.");
+  }
+  const body = readFileSync(join(proofDirectory, proof.stored_name));
+  response.statusCode = 200;
+  response.setHeader("Content-Type", proof.media_type);
+  response.setHeader("Content-Length", body.length);
+  response.setHeader("Content-Disposition", contentDisposition(proof.filename));
+  return response.end(request.method === "HEAD" ? undefined : body);
+}
+
+function contentDisposition(filename) {
+  const extension = extname(filename).toLowerCase();
+  const fallback = `proof${PROOF_TYPES[extension] ? extension : ""}`;
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 function setHeaders(response, requestId, corsOrigin) {

@@ -71,12 +71,12 @@ function paymentSection(result) {
   if (!payment) return null;
   const rows = [
     ["On-chain payer", payment.payer_address],
-    ["Refund address", payment.refund_address],
+    payment.refund_address !== payment.payer_address && ["Refund address", payment.refund_address],
     ["Paid", `${payment.paid_usdc} USDC`],
     ["Used for verification", `${payment.verification_spent_usdc} USDC`],
     ["Still refundable", `${payment.refundable_usdc} USDC`],
     ["Already refunded", `${payment.refunded_usdc} USDC`],
-  ];
+  ].filter(Boolean);
   return panel("Submission funding", "Custodial wallet · manual refunds", [
     el(
       "dl",
@@ -107,8 +107,13 @@ function paymentSection(result) {
 
 function claimSection(result) {
   const links = [
-    result.source_url && ["Source", result.source_url],
-    result.proof_url && ["Proof", result.proof_url],
+    result.proof && {
+      label: `Download proof · ${result.proof.filename}`,
+      url: result.proof.download_url,
+      external: false,
+    },
+    result.proof_url && { label: `Legacy proof · ${hostOf(result.proof_url)}`, url: result.proof_url, external: true },
+    result.source_url && { label: `Source · ${hostOf(result.source_url)}`, url: result.source_url, external: true },
   ].filter(Boolean);
 
   return panel("The claim", null, [
@@ -117,13 +122,13 @@ function claimSection(result) {
       ? el(
           "div",
           { class: "sources" },
-          links.map(([label, url]) =>
+          links.map(({ label, url, external }) =>
             el("a", {
               class: "button",
               href: url,
-              rel: "noopener nofollow ugc",
-              target: "_blank",
-              text: `${label} · ${hostOf(url)}`,
+              rel: external ? "noopener nofollow ugc" : null,
+              target: external ? "_blank" : null,
+              text: label,
             }),
           ),
         )
@@ -133,7 +138,14 @@ function claimSection(result) {
 
 function provenance(result) {
   const rows = [
-    ["Model", result.model.version ? `${result.model.name} ${result.model.version}` : result.model.name],
+    [
+      "Model",
+      result.model.name
+        ? result.model.version
+          ? `${result.model.name} ${result.model.version}`
+          : result.model.name
+        : "Not stated",
+    ],
     ["Generated", result.generated_at ? fullDate(result.generated_at) : "Not stated"],
     ["Submitted by", result.submitted_by.name],
     ["Submitted", fullDate(result.created_at)],

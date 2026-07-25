@@ -10,9 +10,8 @@ test("median is robust to a single extreme assessment", () => {
 
 test("priority is exactly normalized impact times Bayesian uncertainty", () => {
   const ranking = calculatePriority(
-    [{ community_impact: 4, correctness_uncertainty: 3 }],
+    [{ community_impact: 4, correctness_uncertainty: 3, problem_scale: 3 }],
     [],
-    3,
   );
 
   assert.equal(
@@ -24,21 +23,23 @@ test("priority is exactly normalized impact times Bayesian uncertainty", () => {
   assert.deepEqual(ranking.medians, {
     community_impact: 4,
     correctness_uncertainty: 3,
+    problem_scale: 3,
   });
 });
 
-test("larger problems begin with wider correctness uncertainty", () => {
+test("reviewer-assessed larger problems begin with wider correctness uncertainty", () => {
   const assessment = { community_impact: 5, correctness_uncertainty: 2 };
-  const focused = calculatePriority([assessment], [], 1);
-  const broad = calculatePriority([assessment], [], 5);
+  const focused = calculatePriority([{ ...assessment, problem_scale: 1 }]);
+  const broad = calculatePriority([{ ...assessment, problem_scale: 5 }]);
 
   assert.ok(broad.correctness_uncertainty > focused.correctness_uncertainty);
   assert.ok(broad.priority_score > focused.priority_score);
+  assert.equal(broad.problem_scale, 5);
 });
 
 test("reviews update the posterior and reduce unresolved priority", () => {
-  const assessment = { community_impact: 5, correctness_uncertainty: 5 };
-  const prior = calculatePriority([assessment], [], 5);
+  const assessment = { community_impact: 5, correctness_uncertainty: 5, problem_scale: 5 };
+  const prior = calculatePriority([assessment]);
   const reviewed = calculatePriority(
     [assessment],
     [{ verdict: "verified", confidence: 5 }],

@@ -15,7 +15,7 @@ export function median(values) {
 const REVIEW_EVIDENCE = [0, 0.5, 1, 2, 4, 8];
 const MAX_BETA_STANDARD_DEVIATION = Math.sqrt(1 / 12);
 
-export function calculatePriority(assessments, reviews = [], problemScale = 3) {
+export function calculatePriority(assessments, reviews = []) {
   if (assessments.length === 0) {
     return {
       priority_score: 0,
@@ -23,25 +23,29 @@ export function calculatePriority(assessments, reviews = [], problemScale = 3) {
       correctness_uncertainty: 0,
       posterior_probability_correct: 0.5,
       posterior: { alpha: 1, beta: 1 },
-      problem_scale: problemScale,
+      problem_scale: 3,
       assessment_count: 0,
       review_count: reviews.length,
-      medians: Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [field, null])),
+      medians: {
+        ...Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [field, null])),
+        problem_scale: null,
+      },
     };
   }
 
-  const medians = Object.fromEntries(
-    ASSESSMENT_FIELDS.map((field) => [
+  const medians = {
+    ...Object.fromEntries(ASSESSMENT_FIELDS.map((field) => [
       field,
       median(assessments.map((assessment) => assessment[field])),
-    ]),
-  );
+    ])),
+    problem_scale: median(assessments.map((assessment) => assessment.problem_scale ?? 3)),
+  };
 
   // Turn the community's 0–5 doubt score and the problem's 1–5 scale into a
   // symmetric Beta prior. A larger or more uncertain problem begins with a
   // wider prior. The algebra chooses alpha=beta so its normalized standard
   // deviation matches the requested starting uncertainty.
-  const scale = clamp(problemScale, 1, 5);
+  const scale = clamp(medians.problem_scale, 1, 5);
   const statedDoubt = medians.correctness_uncertainty / 5;
   const scaleFactor = (scale - 1) / 4;
   const priorUncertainty = clamp(0.1 + statedDoubt * 0.7 + scaleFactor * 0.2, 0.1, 0.98);

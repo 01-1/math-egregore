@@ -16,25 +16,13 @@ export function validateResult(input) {
     claim: text(input.claim, "claim", 20, 20_000),
     field: text(input.field, "field", 2, 100),
     source_url: optionalUrl(input.source_url, "source_url"),
-    proof_url: optionalUrl(input.proof_url, "proof_url"),
-    model_name: text(input.model_name, "model_name", 1, 120),
+    model_name: optionalText(input.model_name, "model_name", 120),
     model_version: optionalText(input.model_version, "model_version", 120),
     generated_at: optionalDate(input.generated_at, "generated_at"),
-    problem_scale: integer(input.problem_scale, "problem_scale", 1, 5),
     payment_tx_hash: transactionHash(input.payment_tx_hash),
     payer_address: evmAddress(input.payer_address, "payer_address"),
-    refund_address: evmAddress(input.refund_address),
     payer_signature: walletSignature(input.payer_signature, "payer_signature"),
-    refund_signature: walletSignature(input.refund_signature, "refund_signature"),
-    initial_assessment:
-      input.initial_assessment === undefined || input.initial_assessment === null
-        ? null
-        : validateAssessment(input.initial_assessment),
   };
-
-  if (!result.source_url && !result.proof_url) {
-    throw new ValidationError("At least one of source_url or proof_url is required.");
-  }
   return result;
 }
 
@@ -43,7 +31,6 @@ export function validatePaymentAuthorization(input) {
   return {
     payment_tx_hash: transactionHash(input.payment_tx_hash),
     payer_address: evmAddress(input.payer_address, "payer_address"),
-    refund_address: evmAddress(input.refund_address, "refund_address"),
   };
 }
 
@@ -64,6 +51,7 @@ export function validateAssessment(input) {
   for (const field of ASSESSMENT_FIELDS) {
     assessment[field] = integer(input[field], field, 0, 5);
   }
+  assessment.problem_scale = integer(input.problem_scale, "problem_scale", 1, 5);
   assessment.rationale = text(input.rationale, "rationale", 20, 2_000);
   return assessment;
 }

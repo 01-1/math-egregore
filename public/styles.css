@@ -323,6 +323,7 @@ input[type="text"],
 input[type="url"],
 input[type="number"],
 input[type="password"],
+input[type="file"],
 select,
 textarea {
   font-family: var(--mono);

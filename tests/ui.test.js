@@ -48,7 +48,7 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const moduleBody = await module.text();
   assert.match(moduleBody, /Using this website/);
   assert.match(moduleBody, /Using the agent API/);
-  assert.match(moduleBody, /They may be different wallets/);
+  assert.match(moduleBody, /verified payer address/);
   assert.match(moduleBody, /not recorded as verification spending/);
 
   // Names carry no content hash, so a stale copy must never be reused blindly.
@@ -57,6 +57,18 @@ test("the web interface is served with a script-restricting policy", async (t) =
     headers: { "if-none-match": module.headers.get("etag") },
   });
   assert.equal(revalidated.status, 304);
+
+  const submitModule = await fetch(`${app.baseUrl}/views/submit.js`);
+  const submitBody = await submitModule.text();
+  assert.match(submitBody, /type: "file"/);
+  assert.match(submitBody, /Proof file required/);
+  assert.match(submitBody, /Model", inputs\.model_name, "Optional/);
+  assert.match(submitBody, /never to a token contract/);
+  assert.match(submitBody, /returned to the verified payer address/);
+  assert.equal(submitBody.includes("new-refund-address"), false);
+  assert.equal(submitBody.includes("refund_signature"), false);
+  assert.equal(submitBody.includes("payment.token_address"), false);
+  assert.equal(submitBody.includes("new-problem-scale"), false);
 
   const oldPath = await fetch(`${app.baseUrl}/app/`);
   assert.equal(oldPath.status, 404);

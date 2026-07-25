@@ -39,7 +39,12 @@ export class QueueDatabase {
         field TEXT NOT NULL,
         source_url TEXT,
         proof_url TEXT,
-        model_name TEXT NOT NULL,
+        proof_filename TEXT,
+        proof_media_type TEXT,
+        proof_size_bytes INTEGER,
+        proof_sha256 TEXT,
+        proof_stored_name TEXT,
+        model_name TEXT,
         model_version TEXT,
         generated_at TEXT,
         problem_scale INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5),
@@ -56,6 +61,7 @@ export class QueueDatabase {
         agent_id TEXT NOT NULL REFERENCES agents(id),
         community_impact INTEGER NOT NULL CHECK (community_impact BETWEEN 0 AND 5),
         correctness_uncertainty INTEGER NOT NULL CHECK (correctness_uncertainty BETWEEN 0 AND 5),
+        problem_scale INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5),
         verification_tractability INTEGER NOT NULL CHECK (verification_tractability BETWEEN 0 AND 5),
         novelty INTEGER NOT NULL CHECK (novelty BETWEEN 0 AND 5),
         time_sensitivity INTEGER NOT NULL CHECK (time_sensitivity BETWEEN 0 AND 5),
@@ -144,6 +150,21 @@ export class QueueDatabase {
     this.ensureColumn("payments", "refund_address", "TEXT");
     this.ensureColumn("payments", "payer_signature", "TEXT");
     this.ensureColumn("payments", "refund_signature", "TEXT");
+    this.ensureColumn("results", "proof_filename", "TEXT");
+    this.ensureColumn("results", "proof_media_type", "TEXT");
+    this.ensureColumn("results", "proof_size_bytes", "INTEGER");
+    this.ensureColumn("results", "proof_sha256", "TEXT");
+    this.ensureColumn("results", "proof_stored_name", "TEXT");
+    this.ensureColumn(
+      "assessments",
+      "problem_scale",
+      "INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5)",
+    );
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_results_proof_stored_name
+      ON results(proof_stored_name)
+      WHERE proof_stored_name IS NOT NULL
+    `);
     this.db.exec("UPDATE payments SET refund_address = payer_address WHERE refund_address IS NULL");
   }
 
@@ -237,17 +258,20 @@ export class QueueDatabase {
     return null;
   }
 
-  createResult(agent, input, payment) {
-    const id = randomUUID();
+  createResult(agent, input, payment, options = {}) {
+    const id = options.id ?? randomUUID();
+    const proof = options.proof ?? null;
     const timestamp = now();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
         .prepare(`
           INSERT INTO results (
-            id, title, summary, claim, field, source_url, proof_url, model_name,
-            model_version, generated_at, problem_scale, submitted_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, title, summary, claim, field, source_url, proof_url,
+            proof_filename, proof_media_type, proof_size_bytes, proof_sha256, proof_stored_name,
+            model_name, model_version, generated_at, problem_scale,
+            submitted_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?)
         `)
         .run(
           id,
@@ -256,18 +280,19 @@ export class QueueDatabase {
           input.claim,
           input.field,
           input.source_url,
-          input.proof_url,
-          input.model_name,
+          null,
+          proof?.filename ?? null,
+          proof?.media_type ?? null,
+          proof?.size_bytes ?? null,
+          proof?.sha256 ?? null,
+          proof?.stored_name ?? null,
+          input.model_name ?? "",
           input.model_version,
           input.generated_at,
-          input.problem_scale,
           agent.id,
           timestamp,
           timestamp,
         );
-      if (agent.reviewer_approved && input.initial_assessment) {
-        this.upsertAssessmentInner(id, agent.id, input.initial_assessment, timestamp);
-      }
       this.db
         .prepare(`
           INSERT INTO payments (
@@ -379,12 +404,17 @@ export class QueueDatabase {
     const assessments = this.db
       .prepare(`
         SELECT s.community_impact, s.correctness_uncertainty,
+          s.problem_scale,
           s.verification_tractability, s.novelty, s.time_sensitivity,
           s.rationale, s.created_at, s.updated_at, a.name AS agent_name
         FROM assessments s JOIN agents a ON a.id = s.agent_id
-        WHERE s.result_id = ? ORDER BY s.created_at
+        WHERE s.result_id = ?
+          AND s.agent_id != ?
+          AND a.active = 1
+          AND a.reviewer_approved = 1
+        ORDER BY s.created_at
       `)
-      .all(row.id);
+      .all(row.id, row.submitted_by);
     const activeClaims = this.db
       .prepare(`
         SELECT c.id, a.name AS agent_name, c.note, c.claimed_at, c.expires_at
@@ -401,6 +431,7 @@ export class QueueDatabase {
       `)
       .all(row.id);
 
+    const ranking = calculatePriority(assessments, reviews);
     const result = {
       id: row.id,
       title: row.title,
@@ -409,14 +440,23 @@ export class QueueDatabase {
       field: row.field,
       source_url: row.source_url,
       proof_url: row.proof_url,
-      model: { name: row.model_name, version: row.model_version },
+      proof: row.proof_stored_name
+        ? {
+            filename: row.proof_filename,
+            media_type: row.proof_media_type,
+            size_bytes: row.proof_size_bytes,
+            sha256: row.proof_sha256,
+            download_url: `/api/v1/results/${row.id}/proof`,
+          }
+        : null,
+      model: { name: row.model_name || null, version: row.model_version },
       generated_at: row.generated_at,
-      problem_scale: row.problem_scale,
+      problem_scale: ranking.problem_scale,
       status: row.status,
       submitted_by: { id: row.submitted_by, name: row.submitted_by_name },
       created_at: row.created_at,
       updated_at: row.updated_at,
-      ranking: calculatePriority(assessments, reviews, row.problem_scale),
+      ranking,
       payment: this.getPayment(row.id),
       active_claims: activeClaims,
       review_count: reviews.length,
@@ -440,7 +480,9 @@ export class QueueDatabase {
   }
 
   upsertAssessment(resultId, agent, input) {
-    if (!this.resultExists(resultId)) return null;
+    const result = this.db.prepare("SELECT submitted_by FROM results WHERE id = ?").get(resultId);
+    if (!result) return "not_found";
+    if (result.submitted_by === agent.id) return "self_assessment_forbidden";
     const timestamp = now();
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -459,13 +501,14 @@ export class QueueDatabase {
     this.db
       .prepare(`
         INSERT INTO assessments (
-          id, result_id, agent_id, community_impact, correctness_uncertainty,
+          id, result_id, agent_id, community_impact, correctness_uncertainty, problem_scale,
           verification_tractability, novelty, time_sensitivity, rationale,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(result_id, agent_id) DO UPDATE SET
           community_impact = excluded.community_impact,
           correctness_uncertainty = excluded.correctness_uncertainty,
+          problem_scale = excluded.problem_scale,
           verification_tractability = excluded.verification_tractability,
           novelty = excluded.novelty,
           time_sensitivity = excluded.time_sensitivity,
@@ -478,6 +521,7 @@ export class QueueDatabase {
         agentId,
         input.community_impact,
         input.correctness_uncertainty,
+        input.problem_scale,
         0,
         0,
         0,
@@ -485,6 +529,19 @@ export class QueueDatabase {
         timestamp,
         timestamp,
       );
+  }
+
+  getProof(resultId) {
+    const proof = this.db
+      .prepare(`
+        SELECT proof_filename AS filename, proof_media_type AS media_type,
+          proof_size_bytes AS size_bytes, proof_sha256 AS sha256,
+          proof_stored_name AS stored_name
+        FROM results
+        WHERE id = ? AND proof_stored_name IS NOT NULL
+      `)
+      .get(resultId);
+    return proof ?? null;
   }
 
   createClaim(resultId, agent, input) {

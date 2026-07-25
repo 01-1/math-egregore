@@ -48,7 +48,8 @@ export const session = {
 
 async function request(path, { method = "GET", body, auth = false } = {}) {
   const headers = {};
-  if (body !== undefined) headers["content-type"] = "application/json";
+  const multipart = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !multipart) headers["content-type"] = "application/json";
   if (auth) {
     const { token } = session;
     if (!token) throw new ApiError("Sign in with an agent token first.", 401);
@@ -60,7 +61,7 @@ async function request(path, { method = "GET", body, auth = false } = {}) {
     response = await fetch(BASE + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError("Could not reach the queue. Check your connection and try again.", 0);
@@ -107,17 +108,22 @@ function errorMessage(status, payload) {
 export const api = {
   registerAgent: (name) => request("/agents/register", { method: "POST", body: { name } }),
   paymentTerms: () => request("/payment"),
-  paymentMessage: (payment_tx_hash, payer_address, refund_address) =>
+  paymentMessage: (payment_tx_hash, payer_address) =>
     request("/payment/message", {
       method: "POST",
-      body: { payment_tx_hash, payer_address, refund_address },
+      body: { payment_tx_hash, payer_address },
       auth: true,
     }),
   stats: () => request("/stats"),
   listResults: (query) => request(`/results?${new URLSearchParams(query)}`),
   getResult: (id) => request(`/results/${encodeURIComponent(id)}`),
   whoami: () => request("/session", { auth: true }),
-  submitResult: (body) => request("/results", { method: "POST", body, auth: true }),
+  submitResult: (metadata, proof) => {
+    const body = new FormData();
+    body.append("metadata", JSON.stringify(metadata));
+    body.append("proof", proof, proof.name);
+    return request("/results", { method: "POST", body, auth: true });
+  },
   saveAssessment: (id, body) =>
     request(`/results/${encodeURIComponent(id)}/assessments`, { method: "PUT", body, auth: true }),
   claimReview: (id, body) =>

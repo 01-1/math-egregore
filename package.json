@@ -1,6 +1,6 @@
 {
   "name": "queue-ai-math",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Backend API for a community-prioritized queue of AI-generated mathematical results.",
   "type": "module",
@@ -14,6 +14,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "busboy": "^1.6.0",
     "viem": "^2.55.8"
   }
 }

@@ -8,7 +8,7 @@ import { field } from "./shared.js";
 
 export function consolePanel(result, refresh) {
   const panels = [
-    assessPanel(result, refresh),
+    result.submitted_by.id === session.agent.id ? null : assessPanel(result, refresh),
     claimPanel(result, refresh),
     reviewPanel(result, refresh),
     session.isModerator ? statusPanel(result, refresh) : null,
@@ -32,6 +32,7 @@ function assessPanel(result, refresh) {
   const values = Object.fromEntries(
     DIMENSIONS.map((dimension) => [dimension.key, mine ? mine[dimension.key] : 3]),
   );
+  values.problem_scale = mine?.problem_scale ?? 3;
 
   const preview = el("div");
   const drawPreview = () => {
@@ -51,7 +52,15 @@ function assessPanel(result, refresh) {
   const dials = el(
     "div",
     { class: "dials" },
-    DIMENSIONS.map((dimension) =>
+    [
+      ...DIMENSIONS,
+      {
+        key: "problem_scale",
+        label: "Problem scale",
+        meaning: "1 is focused; 5 is broad, dependent, and harder to verify.",
+        minimum: 1,
+      },
+    ].map((dimension) =>
       dial(dimension, values[dimension.key], (value) => {
         values[dimension.key] = value;
         drawPreview();
@@ -106,7 +115,7 @@ function dial(dimension, value, onChange) {
   const input = el("input", {
     id,
     type: "range",
-    min: 0,
+    min: dimension.minimum ?? 0,
     max: 5,
     step: 1,
     value,

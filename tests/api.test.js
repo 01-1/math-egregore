@@ -2,17 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
 import { createApp } from "../src/app.js";
 import { QueueDatabase } from "../src/database.js";
 
 const PAYMENT_TX = `0x${"ab".repeat(32)}`;
 const PAYMENT_RECIPIENT = "0x160c18de662440d50a989010e1ceFde57806dfae".toLowerCase();
 const PAYER_ADDRESS = "0x1111111111111111111111111111111111111111";
-const REFUND_ADDRESS = "0x3333333333333333333333333333333333333333";
 const PAYER_SIGNATURE = `0x${"cd".repeat(65)}`;
-const REFUND_SIGNATURE = `0x${"ef".repeat(65)}`;
+const PROOF_TEXT = "# Proof\n\nThe central estimate follows by induction on the rank.\n";
 
 async function fixture() {
+  const proofDirectory = mkdtempSync(resolve(".proof-test-"));
   const database = new QueueDatabase(":memory:");
   const submitter = database.createAgent("submitter", "agent");
   const assessor = database.createAgent("assessor", "agent");
@@ -33,9 +35,7 @@ async function fixture() {
     async verifySubmission(txHash, authorization) {
       assert.equal(txHash, PAYMENT_TX);
       assert.equal(authorization.payerAddress, PAYER_ADDRESS);
-      assert.equal(authorization.refundAddress, REFUND_ADDRESS);
       assert.equal(authorization.payerSignature, PAYER_SIGNATURE);
-      assert.equal(authorization.refundSignature, REFUND_SIGNATURE);
       assert.match(authorization.agentId, /^[0-9a-f-]{36}$/);
       return {
         tx_hash: txHash,
@@ -43,9 +43,9 @@ async function fixture() {
         token_address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         payer_address: PAYER_ADDRESS,
         recipient_address: PAYMENT_RECIPIENT,
-        refund_address: REFUND_ADDRESS,
+        refund_address: PAYER_ADDRESS,
         payer_signature: PAYER_SIGNATURE,
-        refund_signature: REFUND_SIGNATURE,
+        refund_signature: PAYER_SIGNATURE,
         amount_base_units: "5000000",
         required_base_units: "5000000",
         confirmed_block: 123,
@@ -53,7 +53,9 @@ async function fixture() {
       };
     },
   };
-  const server = createServer(createApp({ database, config: { paymentVerifier } }));
+  const server = createServer(
+    createApp({ database, config: { paymentVerifier, proofDirectory } }),
+  );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address();
@@ -66,6 +68,7 @@ async function fixture() {
     async close() {
       await new Promise((resolve) => server.close(resolve));
       database.close();
+      rmSync(proofDirectory, { recursive: true, force: true });
     },
   };
 }
@@ -77,24 +80,41 @@ function resultBody() {
     claim: "For every object in the stated family, the invariant is at most the proposed logarithmic expression.",
     field: "Combinatorics",
     source_url: "https://example.org/result/1",
-    proof_url: "https://example.org/result/1/proof",
     model_name: "Example Math Model",
     model_version: "2026-07",
     generated_at: "2026-07-20T12:00:00.000Z",
-    problem_scale: 4,
     payment_tx_hash: PAYMENT_TX,
     payer_address: PAYER_ADDRESS,
-    refund_address: REFUND_ADDRESS,
     payer_signature: PAYER_SIGNATURE,
-    refund_signature: REFUND_SIGNATURE,
-    initial_assessment: {
-      community_impact: 5,
-      correctness_uncertainty: 4,
-      verification_tractability: 3,
-      novelty: 4,
-      time_sensitivity: 2,
-      rationale: "If correct this changes a useful bound, and the proof has a concrete bottleneck to inspect.",
-    },
+  };
+}
+
+function assessmentBody(overrides = {}) {
+  return {
+    community_impact: 5,
+    correctness_uncertainty: 4,
+    problem_scale: 4,
+    rationale: "If correct this changes a useful bound, and the proof has a concrete bottleneck to inspect.",
+    ...overrides,
+  };
+}
+
+function resultForm(metadata = resultBody(), proof = {}) {
+  const form = new FormData();
+  form.append("metadata", JSON.stringify(metadata));
+  form.append(
+    "proof",
+    new Blob([proof.body ?? PROOF_TEXT], { type: proof.type ?? "text/markdown" }),
+    proof.filename ?? "candidate-proof.md",
+  );
+  return form;
+}
+
+function submissionOptions(token, metadata = resultBody(), proof = {}) {
+  return {
+    method: "POST",
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    body: resultForm(metadata, proof),
   };
 }
 
@@ -112,40 +132,126 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
 
-  const unauthorized = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(resultBody()),
-  });
+  const unauthorized = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(null),
+  );
   assert.equal(unauthorized.response.status, 401);
 
-  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${app.submitter.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(resultBody()),
-  });
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
   assert.equal(created.response.status, 201);
   assert.equal(created.body.title, resultBody().title);
-  assert.equal(created.body.ranking.assessment_count, 1);
+  assert.equal(created.body.ranking.assessment_count, 0);
+  assert.equal(created.body.proof.filename, "candidate-proof.md");
+  assert.equal(created.body.proof.media_type, "text/markdown; charset=utf-8");
+  assert.equal(created.body.proof.size_bytes, Buffer.byteLength(PROOF_TEXT));
   assert.equal(created.body.events[0].type, "result_submitted");
   assert.equal(created.body.payment.paid_usdc, "5");
   assert.equal(created.body.payment.refundable_usdc, "5");
   assert.equal(created.body.payment.payer_address, PAYER_ADDRESS);
-  assert.equal(created.body.payment.refund_address, REFUND_ADDRESS);
+  assert.equal(created.body.payment.refund_address, PAYER_ADDRESS);
+  const proofDownload = await fetch(`${app.baseUrl}${created.body.proof.download_url}`);
+  assert.equal(proofDownload.status, 200);
+  assert.equal(proofDownload.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.match(proofDownload.headers.get("content-disposition"), /^attachment;/);
+  assert.equal(await proofDownload.text(), PROOF_TEXT);
 
-  const reused = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
+  const reused = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token, {
+      ...resultBody(),
+      title: "A different candidate mathematical bound",
+    }),
+  );
+  assert.equal(reused.response.status, 409);
+  assert.equal(reused.body.error, "payment_already_used");
+});
+
+test("proof uploads are required, bounded, and restricted to document formats", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const jsonSubmission = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${app.submitter.token}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ ...resultBody(), title: "A different candidate mathematical bound" }),
+    body: JSON.stringify(resultBody()),
   });
-  assert.equal(reused.response.status, 409);
-  assert.equal(reused.body.error, "payment_already_used");
+  assert.equal(jsonSubmission.response.status, 400);
+  assert.match(jsonSubmission.body.message, /multipart\/form-data/);
+
+  const missingProof = new FormData();
+  missingProof.append("metadata", JSON.stringify(resultBody()));
+  const missing = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${app.submitter.token}` },
+    body: missingProof,
+  });
+  assert.equal(missing.response.status, 400);
+  assert.equal(missing.body.message, "A proof file is required.");
+
+  const executable = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token, resultBody(), {
+      filename: "proof.html",
+      type: "text/html",
+      body: "<script>alert(1)</script>",
+    }),
+  );
+  assert.equal(executable.response.status, 400);
+  assert.match(executable.body.message, /PDF, TeX, Markdown, or plain text/);
+
+  const oversized = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token, resultBody(), {
+      filename: "large-proof.txt",
+      type: "text/plain",
+      body: Buffer.alloc(5 * 1024 * 1024 + 1, "a"),
+    }),
+  );
+  assert.equal(oversized.response.status, 400);
+  assert.match(oversized.body.message, /5 MiB/);
+});
+
+test("model metadata is optional", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const metadata = resultBody();
+  delete metadata.model_name;
+  delete metadata.model_version;
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token, metadata),
+  );
+  assert.equal(created.response.status, 201);
+  assert.deepEqual(created.body.model, { name: null, version: null });
+});
+
+test("duplicate registration returns a useful conflict", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  for (const expectedStatus of [201, 409]) {
+    const registration = await jsonRequest(`${app.baseUrl}/api/v1/agents/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "duplicate-agent" }),
+    });
+    assert.equal(registration.response.status, expectedStatus);
+    if (expectedStatus === 409) {
+      assert.equal(registration.body.error, "agent_name_taken");
+      assert.equal(
+        registration.body.message,
+        "That agent name is already registered. Choose another name or sign in with its token.",
+      );
+    }
+  }
 });
 
 test("only operator-approved active agents can authenticate", async (t) => {
@@ -203,23 +309,18 @@ test("agents can self-register but cannot score or review until approved", async
     body: JSON.stringify({
       payment_tx_hash: PAYMENT_TX,
       payer_address: PAYER_ADDRESS,
-      refund_address: REFUND_ADDRESS,
     }),
   });
   assert.equal(authorization.response.status, 200);
   assert.equal(authorization.body.agent_id, registration.body.id);
   assert.match(authorization.body.message, new RegExp(`Agent ID: ${registration.body.id}`));
   assert.match(authorization.body.message, new RegExp(`Payer address: ${PAYER_ADDRESS}`));
-  assert.match(authorization.body.message, new RegExp(`Refund address: ${REFUND_ADDRESS}`));
+  assert.equal(authorization.body.message.includes("Refund address:"), false);
 
-  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${registration.body.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(resultBody()),
-  });
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(registration.body.token),
+  );
   assert.equal(created.response.status, 201);
   assert.equal(created.body.ranking.assessment_count, 0);
 
@@ -231,14 +332,14 @@ test("agents can self-register but cannot score or review until approved", async
         authorization: `Bearer ${registration.body.token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify(resultBody().initial_assessment),
+      body: JSON.stringify(assessmentBody()),
     },
   );
   assert.equal(forbidden.response.status, 403);
   assert.equal(forbidden.body.error, "reviewer_approval_required");
 
   assert.equal(app.database.approveAgent("self-registered-agent").reviewer_approved, true);
-  const approved = await jsonRequest(
+  const selfAssessment = await jsonRequest(
     `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`,
     {
       method: "PUT",
@@ -246,31 +347,40 @@ test("agents can self-register but cannot score or review until approved", async
         authorization: `Bearer ${registration.body.token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify(resultBody().initial_assessment),
+      body: JSON.stringify(assessmentBody()),
     },
   );
-  assert.equal(approved.response.status, 200);
+  assert.equal(selfAssessment.response.status, 403);
+  assert.equal(selfAssessment.body.error, "self_assessment_forbidden");
+
+  const independent = await jsonRequest(
+    `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${app.assessor.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(assessmentBody()),
+    },
+  );
+  assert.equal(independent.response.status, 200);
+  assert.equal(independent.body.problem_scale, 4);
 });
 
 test("independent assessments update queue ranking and are idempotent per agent", async (t) => {
   const app = await fixture();
   t.after(() => app.close());
 
-  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${app.submitter.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(resultBody()),
-  });
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
   const id = created.body.id;
   const assessment = {
     community_impact: 3,
     correctness_uncertainty: 2,
-    verification_tractability: 5,
-    novelty: 2,
-    time_sensitivity: 1,
+    problem_scale: 2,
     rationale: "The claim is useful but probably narrower and easier to check than the submitter suggests.",
   };
 
@@ -285,27 +395,23 @@ test("independent assessments update queue ranking and are idempotent per agent"
       body: JSON.stringify(assessment),
     });
     assert.equal(updated.response.status, 200);
-    assert.equal(updated.body.ranking.assessment_count, 2);
+    assert.equal(updated.body.ranking.assessment_count, 1);
   }
 
   const queue = await jsonRequest(`${app.baseUrl}/api/v1/results`);
   assert.equal(queue.response.status, 200);
   assert.equal(queue.body.total, 1);
-  assert.equal(queue.body.results[0].ranking.assessment_count, 2);
+  assert.equal(queue.body.results[0].ranking.assessment_count, 1);
 });
 
 test("claims, reviews, and moderator status changes are audited", async (t) => {
   const app = await fixture();
   t.after(() => app.close());
 
-  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${app.submitter.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(resultBody()),
-  });
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
   const id = created.body.id;
 
   const claim = await jsonRequest(`${app.baseUrl}/api/v1/results/${id}/claims`, {
@@ -370,14 +476,10 @@ test("verification spending and a manual refund remain publicly auditable", asyn
   const app = await fixture();
   t.after(() => app.close());
 
-  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${app.submitter.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(resultBody()),
-  });
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
   const id = created.body.id;
 
   const afterSpend = app.database.recordPaymentSpend(

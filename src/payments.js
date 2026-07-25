@@ -57,43 +57,28 @@ export class BaseUsdcVerifier {
       fee_usdc: formatUsdc(this.feeBaseUnits),
       confirmations: this.confirmations,
       refund_mode: "manual",
-      refund_destination: "Authenticated refund address",
+      refund_destination: "Verified on-chain payer",
       signature_scheme: "EIP-191 personal_sign",
     };
   }
 
-  async verifySubmission(
-    txHash,
-    {
-      agentId,
-      payerAddress,
-      refundAddress,
-      payerSignature,
-      refundSignature,
-    },
-  ) {
+  async verifySubmission(txHash, { agentId, payerAddress, payerSignature }) {
     if (!isAddress(payerAddress)) {
       throw new PaymentError("invalid_payer_address", "payer_address must be a 0x-prefixed EVM address.");
     }
-    if (!isAddress(refundAddress)) {
-      throw new PaymentError("invalid_refund_address", "refund_address must be a 0x-prefixed EVM address.");
-    }
-    if (!isSignature(payerSignature) || !isSignature(refundSignature)) {
+    if (!isSignature(payerSignature)) {
       throw new PaymentError(
         "invalid_payment_signature",
-        "payer_signature and refund_signature must be hex-encoded wallet signatures.",
+        "payer_signature must be a hex-encoded wallet signature.",
       );
     }
     const normalizedPayerAddress = checksumAgnostic(payerAddress);
-    const normalizedRefundAddress = checksumAgnostic(refundAddress);
     const message = buildPaymentAuthorizationMessage({
       agentId,
       txHash: txHash.toLowerCase(),
       payerAddress: normalizedPayerAddress,
-      refundAddress: normalizedRefundAddress,
     });
     await this.requireValidSignature(normalizedPayerAddress, message, payerSignature, "payer");
-    await this.requireValidSignature(normalizedRefundAddress, message, refundSignature, "refund");
 
     const payment = await this.verifyTransfer(txHash, {
       from: normalizedPayerAddress,
@@ -102,9 +87,9 @@ export class BaseUsdcVerifier {
     });
     return {
       ...payment,
-      refund_address: normalizedRefundAddress,
+      refund_address: normalizedPayerAddress,
       payer_signature: payerSignature.toLowerCase(),
-      refund_signature: refundSignature.toLowerCase(),
+      refund_signature: payerSignature.toLowerCase(),
     };
   }
 
@@ -255,19 +240,17 @@ export function buildPaymentAuthorizationMessage({
   agentId,
   txHash,
   payerAddress,
-  refundAddress,
 }) {
   return [
     "Math Scrutiny Queue payment authorization",
-    "Version: 1",
+    "Version: 2",
     "Site: math.eg.rego.re",
     `Chain ID: ${BASE_MAINNET_CHAIN_ID}`,
     `Agent ID: ${agentId}`,
     `Payment transaction: ${txHash.toLowerCase()}`,
     `Payer address: ${payerAddress.toLowerCase()}`,
-    `Refund address: ${refundAddress.toLowerCase()}`,
     "",
-    "The payer authorizes this payment for one submission. The refund address accepts any unused verification balance.",
+    "The payer authorizes this payment for one submission and accepts any unused verification balance at the same address.",
   ].join("\n");
 }
 

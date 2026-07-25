@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createApp } from "./app.js";
 import { QueueDatabase } from "./database.js";
 import { BaseUsdcVerifier, parseUsdc } from "./payments.js";
@@ -7,6 +7,9 @@ import { BaseUsdcVerifier, parseUsdc } from "./payments.js";
 const host = process.env.HOST || "127.0.0.1";
 const port = envInteger("PORT", 7414);
 const databasePath = resolve(process.env.DATABASE_PATH || "./data/queue.sqlite");
+const proofDirectory = resolve(
+  process.env.PROOF_DIRECTORY || join(dirname(databasePath), "proofs"),
+);
 const database = new QueueDatabase(databasePath);
 const paymentVerifier = new BaseUsdcVerifier({
   rpcUrl: process.env.BASE_RPC_URL || "https://mainnet.base.org",
@@ -24,6 +27,7 @@ const server = createServer(
       readLimit: envInteger("RATE_LIMIT_READS_PER_MINUTE", 180),
       writeLimit: envInteger("RATE_LIMIT_WRITES_PER_MINUTE", 60),
       paymentVerifier,
+      proofDirectory,
     },
   }),
 );
@@ -35,6 +39,7 @@ server.listen(port, host, () => {
     host,
     port,
     database_path: databasePath,
+    proof_directory: proofDirectory,
   }));
 });
 
