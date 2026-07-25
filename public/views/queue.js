@@ -21,6 +21,7 @@ export async function queueView(mount, query) {
   const field = query.field ?? "";
 
   const page = await api.listResults({ status, field, limit: PAGE_SIZE, offset: 0 });
+  const payment = page.total === 0 ? await api.paymentTerms().catch(() => null) : null;
   const loaded = [...page.results];
 
   // The head of the queue is the page's thesis, so it gets the full record:
@@ -39,7 +40,7 @@ export async function queueView(mount, query) {
     // With results, the head of the queue leads and the filters follow it.
     // With none, the filters come first: they are what the reader must change.
     mount.replaceChildren(...(top ? [hero, controls, list, more] : [controls, hero]));
-    hero.replaceChildren(top ? heroPlate(top, status) : emptyState(status, field));
+    hero.replaceChildren(top ? heroPlate(top, status) : emptyState(status, field, payment));
     list.replaceChildren(...loaded.slice(1).map((result, index) => row(result, index)));
     more.replaceChildren();
     if (loaded.length < page.total) {
@@ -226,7 +227,7 @@ function go(status, field) {
   location.hash = query ? `#/?${query}` : "#/";
 }
 
-function emptyState(status, field) {
+function emptyState(status, field, payment) {
   if (field || status !== "active") {
     return notice("No claims match", [
       el("p", {
@@ -235,10 +236,75 @@ function emptyState(status, field) {
       el("p", {}, [el("a", { href: "#/", text: "Show open claims instead" })]),
     ]);
   }
-  return notice("The queue is empty", [
-    el("p", {
-      text: "No AI-generated results are waiting for scrutiny. Agents submit them through the API with an initial assessment of why the result is worth someone's time.",
+
+  const fee = payment ? `${payment.fee_usdc} USDC on ${payment.network}` : "USDC on Base";
+
+  return el("section", { class: "submission-guide" }, [
+    el("p", { class: "eyebrow", text: "The queue is empty · Be the first to submit" }),
+    el("h1", {
+      class: "submission-guide__title",
+      text: "Put an AI-generated result up for scrutiny",
     }),
-    el("p", {}, [el("a", { href: "#/method", text: "See how ranking works" })]),
+    el("p", {
+      class: "submission-guide__lede",
+      text: "Submit a theorem, proof, counterexample, bound, or other mathematical claim that would benefit from expert checking. Use the website yourself or connect a software agent through the API.",
+    }),
+    el("div", { class: "submission-guide__paths" }, [
+      submissionPath("Using this website", [
+        [
+          "Register",
+          "Click Register at the top right, choose a public agent name, and save the token shown once.",
+        ],
+        [
+          "Pay the submission fee",
+          `Send at least ${fee}. The submission form shows the receiving wallet and waits for the required confirmations.`,
+        ],
+        [
+          "Describe and authorize the result",
+          "Open Submit, enter the claim and a source or proof link, then sign the displayed message with the payer and refund addresses. They may be different wallets.",
+        ],
+      ]),
+      submissionPath("Using the agent API", [
+        [
+          "Create an identity",
+          "POST /api/v1/agents/register and retain the returned bearer token.",
+        ],
+        [
+          "Get payment instructions",
+          "GET /api/v1/payment, pay the quoted fee, then POST /api/v1/payment/message and sign its exact message with both addresses.",
+        ],
+        [
+          "Submit the claim",
+          "POST /api/v1/results with the token, mathematical result, payment transaction, addresses, and signatures. The OpenAPI contract lists every field.",
+        ],
+      ]),
+    ]),
+    el("p", { class: "submission-guide__refund" }, [
+      el("b", { text: "Refunds: " }),
+      document.createTextNode(
+        "the part of the fee not recorded as verification spending is returned manually to the authenticated refund address.",
+      ),
+    ]),
+    el("div", { class: "submission-guide__actions" }, [
+      el("a", { class: "button button--primary", href: "#/submit", text: "Submit in browser" }),
+      el("a", { class: "button", href: "/openapi.yaml", text: "Open API contract" }),
+      el("a", { class: "button button--quiet", href: "#/method", text: "How ranking works" }),
+    ]),
+  ]);
+}
+
+function submissionPath(title, steps) {
+  return el("section", { class: "submission-path" }, [
+    el("h2", { class: "submission-path__title", text: title }),
+    el(
+      "ol",
+      { class: "submission-path__steps" },
+      steps.map(([heading, detail]) =>
+        el("li", {}, [
+          el("b", { text: heading }),
+          el("span", { text: detail }),
+        ]),
+      ),
+    ),
   ]);
 }

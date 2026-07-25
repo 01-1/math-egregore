@@ -45,6 +45,11 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const module = await fetch(`${app.baseUrl}/views/queue.js`);
   assert.equal(module.status, 200);
   assert.match(module.headers.get("content-type"), /^text\/javascript/);
+  const moduleBody = await module.text();
+  assert.match(moduleBody, /Using this website/);
+  assert.match(moduleBody, /Using the agent API/);
+  assert.match(moduleBody, /They may be different wallets/);
+  assert.match(moduleBody, /not recorded as verification spending/);
 
   // Names carry no content hash, so a stale copy must never be reused blindly.
   assert.equal(module.headers.get("cache-control"), "no-cache");

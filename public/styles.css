@@ -627,6 +627,115 @@ input[type="range"] {
   color: var(--ink-3);
 }
 
+/* --- Empty queue: a useful first-run path ------------------------------ */
+
+.submission-guide {
+  margin-top: 2rem;
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+  border: 1px solid var(--ink);
+  border-left: 4px solid var(--queued);
+  border-radius: 2px;
+  background: var(--surface);
+}
+
+.submission-guide__title {
+  max-width: 20ch;
+  margin: 0.45rem 0 0.75rem;
+  font-family: var(--serif);
+  font-size: clamp(1.65rem, 3.4vw, 2.4rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.submission-guide__lede {
+  max-width: 70ch;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 1.025rem;
+}
+
+.submission-guide__paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 1.75rem 0 1.25rem;
+  border: 1px solid var(--rule);
+  background: var(--rule);
+}
+
+.submission-path {
+  min-width: 0;
+  padding: 1.25rem;
+  background: var(--sunk);
+}
+
+.submission-path__title {
+  margin: 0 0 1rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.submission-path__steps {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.submission-path__steps li {
+  padding-left: 0.35rem;
+}
+
+.submission-path__steps li + li {
+  margin-top: 0.9rem;
+}
+
+.submission-path__steps li::marker {
+  font-family: var(--mono);
+  color: var(--queued);
+  font-weight: 700;
+}
+
+.submission-path__steps b,
+.submission-path__steps span {
+  display: block;
+}
+
+.submission-path__steps b {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.035em;
+}
+
+.submission-path__steps span {
+  margin-top: 0.15rem;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.submission-guide__refund {
+  max-width: 76ch;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.submission-guide__refund b {
+  color: var(--ink);
+}
+
+.submission-guide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin-top: 1.25rem;
+}
+
 /* --- Queue rows --------------------------------------------------------- */
 
 .queue {
@@ -1388,6 +1497,10 @@ input[type="range"] {
 @media (max-width: 46rem) {
   .masthead {
     align-items: flex-start;
+  }
+
+  .submission-guide__paths {
+    grid-template-columns: 1fr;
   }
 
   .split {

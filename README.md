@@ -118,7 +118,7 @@ node scripts/manage-payment.js spend \
 ```
 
 After sending the exact displayed refundable balance from the receiving wallet
-back to the recorded payer, verify and record the Base transaction:
+to the authenticated refund address, verify and record the Base transaction:
 
 ```sh
 node scripts/manage-payment.js refund --result <uuid> --tx <transaction-hash>
