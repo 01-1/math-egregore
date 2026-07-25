@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: AI Math Scrutiny Queue API
-  version: 0.4.0
+  version: 0.4.1
   description: |
     Public reads, self-registration for submitting identities, and
-    operator-approved scoring and review. The human interface is at `/`.
+    operator-approved scoring and review. Submission instructions are at `/`
+    and the human queue is at `/queue`.
 servers:
   - url: https://math.eg.rego.re
 paths:
@@ -506,33 +507,35 @@ components:
         - medians
       properties:
         priority_score:
-          type: number
+          type: [number, "null"]
           minimum: 0
           maximum: 100
-          description: 100 times impact_score times correctness_uncertainty
+          description: 100 times impact_score times correctness_uncertainty; null before assessment
         impact_score:
-          type: number
+          type: [number, "null"]
           minimum: 0
           maximum: 1
         correctness_uncertainty:
-          type: number
+          type: [number, "null"]
           minimum: 0
           maximum: 1
           description: Normalized posterior Beta standard deviation
         posterior_probability_correct:
-          type: number
+          type: [number, "null"]
           minimum: 0
           maximum: 1
         posterior:
-          type: object
-          required: [alpha, beta]
-          properties:
-            alpha:
-              type: number
-            beta:
-              type: number
+          oneOf:
+            - type: object
+              required: [alpha, beta]
+              properties:
+                alpha:
+                  type: number
+                beta:
+                  type: number
+            - type: "null"
         problem_scale:
-          type: integer
+          type: [integer, "null"]
           minimum: 1
           maximum: 5
         assessment_count:
@@ -595,10 +598,10 @@ components:
           type: [string, "null"]
           format: date-time
         problem_scale:
-          type: integer
+          type: [integer, "null"]
           minimum: 1
           maximum: 5
-          description: Median independent reviewer scale, or 3 before assessment
+          description: Median independent reviewer scale, or null before assessment
         status:
           type: string
         submitted_by:

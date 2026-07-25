@@ -8,6 +8,17 @@ test("median is robust to a single extreme assessment", () => {
   assert.equal(median([]), null);
 });
 
+test("unassessed claims expose unknown ranking inputs instead of neutral defaults", () => {
+  const ranking = calculatePriority([]);
+
+  assert.equal(ranking.priority_score, null);
+  assert.equal(ranking.impact_score, null);
+  assert.equal(ranking.correctness_uncertainty, null);
+  assert.equal(ranking.posterior_probability_correct, null);
+  assert.equal(ranking.posterior, null);
+  assert.equal(ranking.problem_scale, null);
+});
+
 test("priority is exactly normalized impact times Bayesian uncertainty", () => {
   const ranking = calculatePriority(
     [{ community_impact: 4, correctness_uncertainty: 3, problem_scale: 3 }],

@@ -377,7 +377,7 @@ export class QueueDatabase {
 
     rows.sort(
       (left, right) =>
-        right.ranking.priority_score - left.ranking.priority_score ||
+        (right.ranking.priority_score ?? -1) - (left.ranking.priority_score ?? -1) ||
         left.created_at.localeCompare(right.created_at),
     );
     return {

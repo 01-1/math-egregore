@@ -18,12 +18,12 @@ const MAX_BETA_STANDARD_DEVIATION = Math.sqrt(1 / 12);
 export function calculatePriority(assessments, reviews = []) {
   if (assessments.length === 0) {
     return {
-      priority_score: 0,
+      priority_score: null,
       impact_score: null,
-      correctness_uncertainty: 0,
-      posterior_probability_correct: 0.5,
-      posterior: { alpha: 1, beta: 1 },
-      problem_scale: 3,
+      correctness_uncertainty: null,
+      posterior_probability_correct: null,
+      posterior: null,
+      problem_scale: null,
       assessment_count: 0,
       review_count: reviews.length,
       medians: {

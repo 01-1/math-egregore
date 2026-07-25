@@ -35,14 +35,14 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.equal(policy.includes("unsafe-inline"), false);
 
   const body = await page.text();
-  assert.match(body, /<script type="module" src="app\.js">/);
+  assert.match(body, /<script type="module" src="\/app\.js">/);
   assert.equal(/ on[a-z]+=/i.test(body), false, "no inline event handlers");
 
   const styles = await fetch(`${app.baseUrl}/styles.css`);
   assert.equal(styles.status, 200);
   assert.match(styles.headers.get("content-type"), /^text\/css/);
 
-  const module = await fetch(`${app.baseUrl}/views/queue.js`);
+  const module = await fetch(`${app.baseUrl}/views/home.js`);
   assert.equal(module.status, 200);
   assert.match(module.headers.get("content-type"), /^text\/javascript/);
   const moduleBody = await module.text();
@@ -53,7 +53,7 @@ test("the web interface is served with a script-restricting policy", async (t) =
 
   // Names carry no content hash, so a stale copy must never be reused blindly.
   assert.equal(module.headers.get("cache-control"), "no-cache");
-  const revalidated = await fetch(`${app.baseUrl}/views/queue.js`, {
+  const revalidated = await fetch(`${app.baseUrl}/views/home.js`, {
     headers: { "if-none-match": module.headers.get("etag") },
   });
   assert.equal(revalidated.status, 304);
@@ -74,6 +74,13 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const resultBody = await resultModule.text();
   assert.match(resultBody, /facts facts--funding/);
   assert.match(resultBody, /facts__wide/);
+  assert.match(resultBody, /percentOrUnknown/);
+
+  for (const route of ["/queue", "/submit", "/method", "/r/00000000-0000-0000-0000-000000000000"]) {
+    const direct = await fetch(`${app.baseUrl}${route}`);
+    assert.equal(direct.status, 200, `${route} must support direct navigation`);
+    assert.match(direct.headers.get("content-type"), /^text\/html/);
+  }
 
   const oldPath = await fetch(`${app.baseUrl}/app/`);
   assert.equal(oldPath.status, 404);

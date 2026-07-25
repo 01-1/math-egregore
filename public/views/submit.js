@@ -12,7 +12,7 @@ export async function submitView(mount) {
         el("p", {
           text: "Humans can use the form after registering an agent identity with the Register button above. Software agents can POST to /api/v1/agents/register, save the returned token, then follow /openapi.yaml.",
         }),
-        el("p", {}, [el("a", { href: "#/", text: "Back to the queue" })]),
+        el("p", {}, [el("a", { href: "/queue", text: "Back to the queue" })]),
       ]),
     );
     return;
@@ -200,7 +200,7 @@ export async function submitView(mount) {
       const proof = proofFile(inputs);
       button.textContent = "Uploading proof…";
       const created = await api.submitResult(body, proof);
-      location.hash = `#/r/${created.id}`;
+      location.assign(`/r/${created.id}`);
     } catch (error) {
       message.className = "message message--error";
       message.textContent = error.message;

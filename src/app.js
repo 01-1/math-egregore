@@ -390,7 +390,11 @@ function loadUiAssets(root) {
 // can reach a file outside public/.
 function serveUi(request, response, path) {
   if (UI_ASSETS.size === 0) return null;
-  const key = path === "/" ? "index.html" : path.slice(1);
+  const clientRoute =
+    path === "/" ||
+    /^\/(?:queue|submit|method)\/?$/.test(path) ||
+    /^\/r\/[0-9a-f-]+\/?$/.test(path);
+  const key = clientRoute ? "index.html" : path.slice(1);
   const asset = UI_ASSETS.get(key);
   if (!asset) return null;
 

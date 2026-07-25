@@ -1,5 +1,6 @@
 import { ApiError, api, session } from "./api.js";
 import { el } from "./format.js";
+import { homeView } from "./views/home.js";
 import { methodView } from "./views/method.js";
 import { queueView } from "./views/queue.js";
 import { resultView } from "./views/result.js";
@@ -14,7 +15,7 @@ start();
 
 async function start() {
   await restoreSession();
-  window.addEventListener("hashchange", route);
+  window.addEventListener("popstate", route);
   await route();
   loadStats();
 }
@@ -22,16 +23,18 @@ async function start() {
 /* --- Routing ------------------------------------------------------------ */
 
 async function route() {
-  const raw = location.hash.replace(/^#\/?/, "");
-  const [path, search = ""] = raw.split("?");
-  const query = Object.fromEntries(new URLSearchParams(search));
-  const segments = path.split("/").filter(Boolean);
+  const query = Object.fromEntries(new URLSearchParams(location.search));
+  const segments = location.pathname.split("/").filter(Boolean);
 
   view.replaceChildren(el("p", { class: "loading", text: "Reading the queue…" }));
 
   try {
     if (segments.length === 0) {
-      document.title = "Scrutiny Queue — AI-generated mathematics awaiting review";
+      document.title = "Submit AI-generated mathematics — Scrutiny Queue";
+      view.replaceChildren();
+      await homeView(view);
+    } else if (segments[0] === "queue") {
+      document.title = "Ranked claims — Scrutiny Queue";
       view.replaceChildren();
       await queueView(view, query);
     } else if (segments[0] === "r" && segments[1]) {
@@ -51,7 +54,7 @@ async function route() {
       view.replaceChildren(
         notice("No such page", [
           el("p", { text: "That address is not part of this site." }),
-          el("p", {}, [el("a", { href: "#/", text: "Back to the queue" })]),
+          el("p", {}, [el("a", { href: "/queue", text: "Back to the queue" })]),
         ]),
       );
     }
@@ -105,7 +108,7 @@ function renderSession() {
                 ? "Approved reviewer"
                 : "Registered agent",
         }),
-        el("a", { class: "button button--quiet", href: "#/submit", text: "Submit" }),
+        el("a", { class: "button button--quiet", href: "/submit", text: "Submit" }),
         el("button", {
           class: "button button--quiet",
           type: "button",

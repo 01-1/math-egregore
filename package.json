@@ -1,6 +1,6 @@
 {
   "name": "queue-ai-math",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Backend API for a community-prioritized queue of AI-generated mathematical results.",
   "type": "module",

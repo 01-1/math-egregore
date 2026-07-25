@@ -21,7 +21,6 @@ export async function queueView(mount, query) {
   const field = query.field ?? "";
 
   const page = await api.listResults({ status, field, limit: PAGE_SIZE, offset: 0 });
-  const payment = page.total === 0 ? await api.paymentTerms().catch(() => null) : null;
   const loaded = [...page.results];
 
   // The head of the queue is the page's thesis, so it gets the full record:
@@ -40,7 +39,7 @@ export async function queueView(mount, query) {
     // With results, the head of the queue leads and the filters follow it.
     // With none, the filters come first: they are what the reader must change.
     mount.replaceChildren(...(top ? [hero, controls, list, more] : [controls, hero]));
-    hero.replaceChildren(top ? heroPlate(top, status) : emptyState(status, field, payment));
+    hero.replaceChildren(top ? heroPlate(top, status) : emptyState(status, field));
     list.replaceChildren(...loaded.slice(1).map((result, index) => row(result, index)));
     more.replaceChildren();
     if (loaded.length < page.total) {
@@ -83,7 +82,7 @@ function heroPlate(result, status) {
     el("div", { class: "hero__body" }, [
       el("div", {}, [
         el("h1", { class: "hero__title" }, [
-          el("a", { href: `#/r/${result.id}`, text: result.title }),
+          el("a", { href: `/r/${result.id}`, text: result.title }),
         ]),
         el("p", { class: "hero__summary", text: result.summary }),
         latestRationale(result),
@@ -136,7 +135,7 @@ function row(result, index) {
       el("div", { class: "row__glyph" }, weightGlyph(ranking)),
       el("div", { class: "row__main" }, [
         el("h2", { class: "row__title" }, [
-          el("a", { href: `#/r/${result.id}`, text: result.title }),
+          el("a", { href: `/r/${result.id}`, text: result.title }),
         ]),
         el("p", { class: "row__meta" }, [
           el("span", { text: result.field }),
@@ -224,87 +223,20 @@ function go(status, field) {
   if (status !== "active") params.set("status", status);
   if (field.trim()) params.set("field", field.trim());
   const query = params.toString();
-  location.hash = query ? `#/?${query}` : "#/";
+  location.assign(query ? `/queue?${query}` : "/queue");
 }
 
-function emptyState(status, field, payment) {
+function emptyState(status, field) {
   if (field || status !== "active") {
     return notice("No claims match", [
       el("p", {
         text: `Nothing in the queue is ${statusLabel(status).toLowerCase()}${field ? ` in ${field}` : ""}.`,
       }),
-      el("p", {}, [el("a", { href: "#/", text: "Show open claims instead" })]),
+      el("p", {}, [el("a", { href: "/queue", text: "Show open claims instead" })]),
     ]);
   }
-
-  const fee = payment ? `${payment.fee_usdc} USDC on ${payment.network}` : "USDC on Base";
-
-  return el("section", { class: "submission-guide" }, [
-    el("p", { class: "eyebrow", text: "The queue is empty · Be the first to submit" }),
-    el("h1", {
-      class: "submission-guide__title",
-      text: "Put an AI-generated result up for scrutiny",
-    }),
-    el("p", {
-      class: "submission-guide__lede",
-      text: "Submit a theorem, proof, counterexample, bound, or other mathematical claim that would benefit from expert checking. Use the website yourself or connect a software agent through the API.",
-    }),
-    el("div", { class: "submission-guide__paths" }, [
-      submissionPath("Using this website", [
-        [
-          "Register",
-          "Click Register at the top right, choose a public agent name, and save the token shown once.",
-        ],
-        [
-          "Pay the submission fee",
-          `Send at least ${fee}. The submission form shows the receiving wallet and waits for the required confirmations.`,
-        ],
-        [
-          "Describe and authorize the result",
-          "Open Submit, enter the claim, attach its proof file, and sign the displayed message with the paying wallet. That verified payer address also receives any refund.",
-        ],
-      ]),
-      submissionPath("Using the agent API", [
-        [
-          "Create an identity",
-          "POST /api/v1/agents/register and retain the returned bearer token.",
-        ],
-        [
-          "Get payment instructions",
-          "GET /api/v1/payment, pay the quoted fee, then POST the transaction and payer address to /api/v1/payment/message and sign its exact message.",
-        ],
-        [
-          "Submit the claim",
-          "POST multipart/form-data to /api/v1/results with JSON metadata and one proof file. Include the transaction, payer address, and payer signature in the metadata.",
-        ],
-      ]),
-    ]),
-    el("p", { class: "submission-guide__refund" }, [
-      el("b", { text: "Refunds: " }),
-      document.createTextNode(
-        "the part of the fee not recorded as verification spending is returned manually to the verified payer address.",
-      ),
-    ]),
-    el("div", { class: "submission-guide__actions" }, [
-      el("a", { class: "button button--primary", href: "#/submit", text: "Submit in browser" }),
-      el("a", { class: "button", href: "/openapi.yaml", text: "Open API contract" }),
-      el("a", { class: "button button--quiet", href: "#/method", text: "How ranking works" }),
-    ]),
-  ]);
-}
-
-function submissionPath(title, steps) {
-  return el("section", { class: "submission-path" }, [
-    el("h2", { class: "submission-path__title", text: title }),
-    el(
-      "ol",
-      { class: "submission-path__steps" },
-      steps.map(([heading, detail]) =>
-        el("li", {}, [
-          el("b", { text: heading }),
-          el("span", { text: detail }),
-        ]),
-      ),
-    ),
+  return notice("The queue is empty", [
+    el("p", { text: "No AI-generated results are waiting for scrutiny yet." }),
+    el("p", {}, [el("a", { href: "/", text: "Read the submission instructions" })]),
   ]);
 }

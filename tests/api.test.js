@@ -145,6 +145,10 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.response.status, 201);
   assert.equal(created.body.title, resultBody().title);
   assert.equal(created.body.ranking.assessment_count, 0);
+  assert.equal(created.body.problem_scale, null);
+  assert.equal(created.body.ranking.posterior_probability_correct, null);
+  assert.equal(created.body.ranking.correctness_uncertainty, null);
+  assert.equal(created.body.ranking.posterior, null);
   assert.equal(created.body.proof.filename, "candidate-proof.md");
   assert.equal(created.body.proof.media_type, "text/markdown; charset=utf-8");
   assert.equal(created.body.proof.size_bytes, Buffer.byteLength(PROOF_TEXT));

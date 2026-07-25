@@ -23,7 +23,7 @@ export async function resultView(mount, id) {
 
 function detail(result, refresh) {
   return el("article", { style: `--state: var(--${result.status}, var(--withdrawn))` }, [
-    el("a", { class: "back", href: "#/", text: "← All claims" }),
+    el("a", { class: "back", href: "/queue", text: "← All claims" }),
 
     el("header", { class: "detail__head" }, [
       el("div", { class: "detail__chips" }, [
@@ -153,9 +153,9 @@ function provenance(result) {
     ["Submitted by", result.submitted_by.name],
     ["Submitted", fullDate(result.created_at)],
     ["Last change", `${timeAgo(result.updated_at)}`],
-    ["Problem scale", `${result.problem_scale} of 5`],
-    ["Bayesian P(correct)", `${Math.round(result.ranking.posterior_probability_correct * 100)}%`],
-    ["Correctness uncertainty", `${Math.round(result.ranking.correctness_uncertainty * 100)}%`],
+    ["Problem scale", result.problem_scale === null ? "Unknown" : `${result.problem_scale} of 5`],
+    ["Bayesian P(correct)", percentOrUnknown(result.ranking.posterior_probability_correct)],
+    ["Correctness uncertainty", percentOrUnknown(result.ranking.correctness_uncertainty)],
   ];
   return panel(
     "Provenance",
@@ -168,6 +168,10 @@ function provenance(result) {
       ),
     ),
   );
+}
+
+function percentOrUnknown(value) {
+  return value === null || value === undefined ? "Unknown" : `${Math.round(value * 100)}%`;
 }
 
 function claimsSection(result, refresh) {
