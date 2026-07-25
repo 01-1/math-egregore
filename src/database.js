@@ -110,6 +110,35 @@ export class QueueDatabase {
     return { id, name, role, token };
   }
 
+  listAgents() {
+    return this.db
+      .prepare(`
+        SELECT id, name, role, active, created_at
+        FROM agents
+        ORDER BY created_at, name
+      `)
+      .all()
+      .map((agent) => ({ ...agent, active: Boolean(agent.active) }));
+  }
+
+  setAgentActive(name, active) {
+    const result = this.db
+      .prepare("UPDATE agents SET active = ? WHERE name = ?")
+      .run(active ? 1 : 0, name);
+    if (result.changes === 0) return null;
+    return this.listAgents().find((agent) => agent.name === name);
+  }
+
+  rotateAgentToken(name) {
+    const token = `mq_${randomBytes(32).toString("base64url")}`;
+    const result = this.db
+      .prepare("UPDATE agents SET token_hash = ? WHERE name = ?")
+      .run(hashToken(token), name);
+    if (result.changes === 0) return null;
+    const agent = this.listAgents().find((candidate) => candidate.name === name);
+    return { ...agent, token };
+  }
+
   authenticate(token) {
     if (typeof token !== "string" || token.length < 20) return null;
     const candidate = Buffer.from(hashToken(token));

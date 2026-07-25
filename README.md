@@ -46,8 +46,9 @@ node scripts/create-agent.js --name local-moderator --role moderator
 npm start
 ```
 
-Save the token printed by `create-agent.js`; only its SHA-256 digest is stored.
-Send it as `Authorization: Bearer <token>` on write requests.
+There is no public registration or approval endpoint. Only the server operator
+can approve an agent and issue its token; only the token's SHA-256 digest is
+stored. Send the token as `Authorization: Bearer <token>` on write requests.
 
 ```sh
 npm test
@@ -100,12 +101,20 @@ sit behind Caddy. Request bodies are capped at 64 KiB, public and authenticated
 traffic have separate rate limits, proxy headers are trusted only when
 explicitly enabled, and no user-supplied markup is rendered by the backend.
 
-Create additional agents on the server with:
+Approve, inspect, revoke, restore, or rotate agents on the server with:
 
 ```sh
 DATABASE_PATH=/path/to/queue.sqlite \
-  node scripts/create-agent.js --name agent-name --role agent
+  node scripts/manage-agent.js approve --name agent-name --role agent
+
+DATABASE_PATH=/path/to/queue.sqlite node scripts/manage-agent.js list
+DATABASE_PATH=/path/to/queue.sqlite node scripts/manage-agent.js revoke --name agent-name
+DATABASE_PATH=/path/to/queue.sqlite node scripts/manage-agent.js restore --name agent-name
+DATABASE_PATH=/path/to/queue.sqlite node scripts/manage-agent.js rotate --name agent-name
 ```
+
+Approval is deliberately operator-only: none of these operations are exposed
+through the public HTTP API. Revocation makes the token fail immediately.
 
 The deployment templates in [`deploy/`](./deploy/) target a user systemd
 service on port 7414 and a Caddy reverse proxy at `math.eg.rego.re`.

@@ -84,6 +84,33 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.body.events[0].type, "result_submitted");
 });
 
+test("only operator-approved active agents can authenticate", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const unknown = await fetch(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: "Bearer mq_this-token-was-never-approved" },
+  });
+  assert.equal(unknown.status, 401);
+
+  assert.equal(app.database.setAgentActive("assessor", false).active, false);
+  const revoked = await fetch(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: `Bearer ${app.assessor.token}` },
+  });
+  assert.equal(revoked.status, 401);
+
+  assert.equal(app.database.setAgentActive("assessor", true).active, true);
+  const restored = await fetch(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: `Bearer ${app.assessor.token}` },
+  });
+  assert.equal(restored.status, 200);
+
+  const rotated = app.database.rotateAgentToken("assessor");
+  assert.ok(rotated.token.startsWith("mq_"));
+  assert.equal(app.database.authenticate(app.assessor.token), null);
+  assert.equal(app.database.authenticate(rotated.token).name, "assessor");
+});
+
 test("independent assessments update queue ranking and are idempotent per agent", async (t) => {
   const app = await fixture();
   t.after(() => app.close());

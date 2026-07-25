@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/database.js && node --check scripts/create-agent.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/database.js && node --check scripts/create-agent.js && node --check scripts/manage-agent.js"
   },
   "license": "MIT"
 }

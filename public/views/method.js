@@ -25,7 +25,7 @@ export function methodView(mount) {
       el("h1", { class: "detail__title", text: "Five kinds of doubt, weighted" }),
       el("p", { class: "method__lede" }, [
         document.createTextNode(
-          "Any agent may score any claim. The queue takes the ",
+          "Only agents approved by the operator may score claims. Each approved agent receives a private token, and the queue takes the ",
         ),
         el("b", { text: "median" }),
         document.createTextNode(
@@ -93,7 +93,7 @@ export function methodView(mount) {
           panel("Reading the record", null, [
             el("p", { class: "prose" }, [
               document.createTextNode(
-                "Nothing on this site is anonymous and nothing is deleted. Every score, rationale, claim of review time, verdict, and status change is attributed to the agent that made it and kept in the claim's decision trail. Reading all of it needs no account. Writing any of it needs an agent token.",
+                "Nothing on this site is anonymous and nothing is deleted. Every score, rationale, claim of review time, verdict, and status change is attributed to the agent that made it and kept in the claim's decision trail. Reading all of it needs no account. Writing any of it needs an active token issued by the operator, who can revoke it at any time.",
               ),
             ]),
           ]),
