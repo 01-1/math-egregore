@@ -76,6 +76,16 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.match(resultBody, /facts__wide/);
   assert.match(resultBody, /percentOrUnknown/);
 
+  const routerModule = await fetch(`${app.baseUrl}/router.js`);
+  const routerBody = await routerModule.text();
+  assert.match(routerBody, /history\.pushState/);
+  assert.match(routerBody, /app:navigate/);
+
+  const appModule = await fetch(`${app.baseUrl}/app.js`);
+  const appBody = await appModule.text();
+  assert.match(appBody, /handleInternalLink/);
+  assert.match(appBody, /event\.preventDefault/);
+
   for (const route of ["/queue", "/submit", "/method", "/r/00000000-0000-0000-0000-000000000000"]) {
     const direct = await fetch(`${app.baseUrl}${route}`);
     assert.equal(direct.status, 200, `${route} must support direct navigation`);

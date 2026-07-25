@@ -1,5 +1,6 @@
 import { ApiError, api, session } from "./api.js";
 import { el } from "./format.js";
+import { isAppUrl, navigate } from "./router.js";
 import { homeView } from "./views/home.js";
 import { methodView } from "./views/method.js";
 import { queueView } from "./views/queue.js";
@@ -16,8 +17,32 @@ start();
 async function start() {
   await restoreSession();
   window.addEventListener("popstate", route);
+  window.addEventListener("app:navigate", route);
+  document.addEventListener("click", handleInternalLink);
   await route();
   loadStats();
+}
+
+function handleInternalLink(event) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return;
+  }
+  const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+  if (!anchor || anchor.target || anchor.hasAttribute("download")) return;
+  const rawHref = anchor.getAttribute("href");
+  if (!rawHref || rawHref.startsWith("#")) return;
+
+  const url = new URL(anchor.href);
+  if (!isAppUrl(url)) return;
+  event.preventDefault();
+  navigate(url);
 }
 
 /* --- Routing ------------------------------------------------------------ */

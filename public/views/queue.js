@@ -1,6 +1,7 @@
 import { api } from "../api.js";
 import { chip, el, fullDate, score, statusLabel, timeAgo } from "../format.js";
 import { weightGlyph } from "../glyph.js";
+import { navigate } from "../router.js";
 import { notice, scoreCard } from "./shared.js";
 
 const PAGE_SIZE = 24;
@@ -223,7 +224,7 @@ function go(status, field) {
   if (status !== "active") params.set("status", status);
   if (field.trim()) params.set("field", field.trim());
   const query = params.toString();
-  location.assign(query ? `/queue?${query}` : "/queue");
+  navigate(query ? `/queue?${query}` : "/queue");
 }
 
 function emptyState(status, field) {

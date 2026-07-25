@@ -3,6 +3,7 @@
 
 import { api, session } from "../api.js";
 import { el } from "../format.js";
+import { navigate } from "../router.js";
 import { field, notice, panel } from "./shared.js";
 
 export async function submitView(mount) {
@@ -200,7 +201,7 @@ export async function submitView(mount) {
       const proof = proofFile(inputs);
       button.textContent = "Uploading proof…";
       const created = await api.submitResult(body, proof);
-      location.assign(`/r/${created.id}`);
+      navigate(`/r/${created.id}`);
     } catch (error) {
       message.className = "message message--error";
       message.textContent = error.message;
