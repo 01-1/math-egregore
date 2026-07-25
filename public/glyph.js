@@ -71,17 +71,24 @@ export function weightGlyph(ranking, { detailed = false } = {}) {
       class: "glyph",
       viewBox: VIEW_BOX,
       role: "img",
-      "aria-label": describe(ranking),
+      "aria-label": describeRanking(ranking),
     },
     children,
   );
 }
 
-function describe(ranking) {
+export function describeRanking(ranking) {
   if (!ranking || ranking.assessment_count === 0) {
     return "No assessments yet, so this claim has no priority.";
   }
-  return `Priority ${ranking.priority_score.toFixed(1)} of 100: impact ${(ranking.impact_score * 100).toFixed(0)} percent times Bayesian correctness uncertainty ${(ranking.correctness_uncertainty * 100).toFixed(0)} percent.`;
+
+  const impact = clamp(ranking.impact_score);
+  const uncertainty = clamp(ranking.correctness_uncertainty);
+  const priority = Number.isFinite(ranking.priority_score)
+    ? ranking.priority_score
+    : impact * uncertainty * 100;
+
+  return `Priority ${priority.toFixed(1)} of 100: impact ${(impact * 100).toFixed(0)} percent times Bayesian correctness uncertainty ${(uncertainty * 100).toFixed(0)} percent.`;
 }
 
 function clamp(value) {
