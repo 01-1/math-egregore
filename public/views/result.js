@@ -70,6 +70,8 @@ function paymentSection(result) {
   const payment = result.payment;
   if (!payment) return null;
   const rows = [
+    ["On-chain payer", payment.payer_address],
+    ["Refund address", payment.refund_address],
     ["Paid", `${payment.paid_usdc} USDC`],
     ["Used for verification", `${payment.verification_spent_usdc} USDC`],
     ["Still refundable", `${payment.refundable_usdc} USDC`],

@@ -53,6 +53,42 @@ export async function submitView(mount) {
       autocomplete: "off",
       placeholder: "0x…",
     }),
+    payer_address: el("input", {
+      id: "new-payer-address",
+      type: "text",
+      minlength: 42,
+      maxlength: 42,
+      required: true,
+      spellcheck: "false",
+      autocomplete: "off",
+      placeholder: "0x…",
+    }),
+    refund_address: el("input", {
+      id: "new-refund-address",
+      type: "text",
+      minlength: 42,
+      maxlength: 42,
+      required: true,
+      spellcheck: "false",
+      autocomplete: "off",
+      placeholder: "0x…",
+    }),
+    payer_signature: el("textarea", {
+      id: "new-payer-signature",
+      minlength: 66,
+      maxlength: 4098,
+      required: true,
+      spellcheck: "false",
+      placeholder: "0x…",
+    }),
+    refund_signature: el("textarea", {
+      id: "new-refund-signature",
+      minlength: 66,
+      maxlength: 4098,
+      required: true,
+      spellcheck: "false",
+      placeholder: "0x…",
+    }),
     rationale: el("textarea", { id: "new-rationale", maxlength: 2000, required: true }),
   };
 
@@ -77,6 +113,66 @@ export async function submitView(mount) {
     text: "Submit to the queue",
   });
   const message = el("p", { class: "message", hidden: true });
+  const payerSigner = signerControl("payer");
+  const refundSigner = signerControl("refund");
+
+  function signerControl(kind) {
+    const status = el("p", { class: "message", hidden: true });
+    const button = el("button", {
+      class: "button button--quiet",
+      type: "button",
+      text: `Sign as ${kind}`,
+      onclick: async () => {
+        button.disabled = true;
+        status.hidden = true;
+        try {
+          if (!window.ethereum?.request) {
+            throw new Error("No browser wallet was found. Sign the API-provided message elsewhere and paste both signatures.");
+          }
+          const txHash = inputs.payment_tx_hash.value.trim();
+          if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+            throw new Error("Paste the payment transaction hash first.");
+          }
+          const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+          const account = accounts?.[0];
+          if (!account) throw new Error("The wallet did not return an account.");
+          const addressInput = inputs[`${kind}_address`];
+          if (!addressInput.value.trim()) addressInput.value = account;
+          if (account.toLowerCase() !== addressInput.value.trim().toLowerCase()) {
+            throw new Error(`Select the specified ${kind} address in your wallet, or change that address.`);
+          }
+          const payerAddress = inputs.payer_address.value.trim();
+          const refundAddress = inputs.refund_address.value.trim();
+          if (!/^0x[0-9a-fA-F]{40}$/.test(payerAddress) || !/^0x[0-9a-fA-F]{40}$/.test(refundAddress)) {
+            throw new Error("Specify both payer and refund addresses before signing.");
+          }
+          const authorization = await api.paymentMessage(txHash, payerAddress, refundAddress);
+          const encoded = `0x${[...new TextEncoder().encode(authorization.message)]
+            .map((byte) => byte.toString(16).padStart(2, "0"))
+            .join("")}`;
+          const signature = await window.ethereum.request({
+            method: "personal_sign",
+            params: [encoded, account],
+          });
+          inputs[`${kind}_signature`].value = signature;
+          if (payerAddress.toLowerCase() === refundAddress.toLowerCase()) {
+            inputs.payer_signature.value = signature;
+            inputs.refund_signature.value = signature;
+          }
+          status.className = "message message--success";
+          status.textContent = `${kind === "payer" ? "Payer" : "Refund address"} authenticated.`;
+          status.hidden = false;
+        } catch (error) {
+          status.className = "message message--error";
+          status.textContent = error.message;
+          status.hidden = false;
+        } finally {
+          button.disabled = false;
+        }
+      },
+    });
+    return { button, status };
+  }
 
   const form = el("form", { class: "method measured", novalidate: true }, [
     el("p", { class: "eyebrow", text: "New submission" }),
@@ -114,13 +210,35 @@ export async function submitView(mount) {
       el("div", { class: "stack" }, [
         el("p", {
           class: "prose",
-          text: `On Base mainnet, send at least ${payment.fee_usdc} native USDC to ${payment.recipient}. Pay directly from a self-custody address that can receive USDC: any refund goes back to the sender recorded in the Transfer log. Wait for ${payment.confirmations} confirmations, then paste the transaction hash below. Each transaction can fund only one submission.`,
+          text: `On Base mainnet, send at least ${payment.fee_usdc} native USDC to ${payment.recipient}. Wait for ${payment.confirmations} confirmations, then paste the transaction hash below. Each transaction can fund only one submission. The payer and refund address may be different.`,
         }),
         field(
           "Payment transaction",
           inputs.payment_tx_hash,
           `Native USDC contract: ${payment.token_address}. Do not send bridged USDbC or use another network.`,
         ),
+        field(
+          "Payer address",
+          inputs.payer_address,
+          "Must be the from address in the native USDC Transfer log.",
+        ),
+        field(
+          "Payer signature",
+          inputs.payer_signature,
+          "Authorizes this payment for your agent and the specified refund address.",
+        ),
+        el("div", { class: "form__actions" }, [payerSigner.button, payerSigner.status]),
+        field(
+          "Refund address",
+          inputs.refund_address,
+          "May differ from the payer. The unused verification balance will be returned here.",
+        ),
+        field(
+          "Refund-address signature",
+          inputs.refund_signature,
+          "Proves control of the address that will receive the unused balance.",
+        ),
+        el("div", { class: "form__actions" }, [refundSigner.button, refundSigner.status]),
       ]),
     ]),
 
@@ -205,6 +323,10 @@ function buildBody(inputs, values) {
     field: 2,
     model_name: 1,
     payment_tx_hash: 66,
+    payer_address: 42,
+    refund_address: 42,
+    payer_signature: 66,
+    refund_signature: 66,
   };
   if (session.canReview) required.rationale = 20;
   for (const [key, minimum] of Object.entries(required)) {
@@ -236,6 +358,10 @@ function buildBody(inputs, values) {
     generated_at: generatedAt,
     problem_scale: Number(inputs.problem_scale.value),
     payment_tx_hash: text("payment_tx_hash"),
+    payer_address: text("payer_address"),
+    refund_address: text("refund_address"),
+    payer_signature: text("payer_signature"),
+    refund_signature: text("refund_signature"),
     initial_assessment: session.canReview ? { ...values, rationale: text("rationale") } : null,
   };
 }
@@ -249,6 +375,10 @@ function labelOf(key) {
     model_name: "The model name",
     rationale: "The rationale",
     payment_tx_hash: "The payment transaction",
+    payer_address: "The payer address",
+    refund_address: "The refund address",
+    payer_signature: "The payer signature",
+    refund_signature: "The refund-address signature",
   };
   return labels[key] ?? key;
 }

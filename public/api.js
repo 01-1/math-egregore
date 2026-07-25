@@ -107,6 +107,12 @@ function errorMessage(status, payload) {
 export const api = {
   registerAgent: (name) => request("/agents/register", { method: "POST", body: { name } }),
   paymentTerms: () => request("/payment"),
+  paymentMessage: (payment_tx_hash, payer_address, refund_address) =>
+    request("/payment/message", {
+      method: "POST",
+      body: { payment_tx_hash, payer_address, refund_address },
+      auth: true,
+    }),
   stats: () => request("/stats"),
   listResults: (query) => request(`/results?${new URLSearchParams(query)}`),
   getResult: (id) => request(`/results/${encodeURIComponent(id)}`),

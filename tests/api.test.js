@@ -7,6 +7,10 @@ import { QueueDatabase } from "../src/database.js";
 
 const PAYMENT_TX = `0x${"ab".repeat(32)}`;
 const PAYMENT_RECIPIENT = "0x160c18de662440d50a989010e1ceFde57806dfae".toLowerCase();
+const PAYER_ADDRESS = "0x1111111111111111111111111111111111111111";
+const REFUND_ADDRESS = "0x3333333333333333333333333333333333333333";
+const PAYER_SIGNATURE = `0x${"cd".repeat(65)}`;
+const REFUND_SIGNATURE = `0x${"ef".repeat(65)}`;
 
 async function fixture() {
   const database = new QueueDatabase(":memory:");
@@ -26,14 +30,22 @@ async function fixture() {
       confirmations: 6,
       refund_mode: "manual",
     },
-    async verifySubmission(txHash) {
+    async verifySubmission(txHash, authorization) {
       assert.equal(txHash, PAYMENT_TX);
+      assert.equal(authorization.payerAddress, PAYER_ADDRESS);
+      assert.equal(authorization.refundAddress, REFUND_ADDRESS);
+      assert.equal(authorization.payerSignature, PAYER_SIGNATURE);
+      assert.equal(authorization.refundSignature, REFUND_SIGNATURE);
+      assert.match(authorization.agentId, /^[0-9a-f-]{36}$/);
       return {
         tx_hash: txHash,
         chain_id: 8453,
         token_address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-        payer_address: "0x1111111111111111111111111111111111111111",
+        payer_address: PAYER_ADDRESS,
         recipient_address: PAYMENT_RECIPIENT,
+        refund_address: REFUND_ADDRESS,
+        payer_signature: PAYER_SIGNATURE,
+        refund_signature: REFUND_SIGNATURE,
         amount_base_units: "5000000",
         required_base_units: "5000000",
         confirmed_block: 123,
@@ -71,6 +83,10 @@ function resultBody() {
     generated_at: "2026-07-20T12:00:00.000Z",
     problem_scale: 4,
     payment_tx_hash: PAYMENT_TX,
+    payer_address: PAYER_ADDRESS,
+    refund_address: REFUND_ADDRESS,
+    payer_signature: PAYER_SIGNATURE,
+    refund_signature: REFUND_SIGNATURE,
     initial_assessment: {
       community_impact: 5,
       correctness_uncertainty: 4,
@@ -117,6 +133,8 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.body.events[0].type, "result_submitted");
   assert.equal(created.body.payment.paid_usdc, "5");
   assert.equal(created.body.payment.refundable_usdc, "5");
+  assert.equal(created.body.payment.payer_address, PAYER_ADDRESS);
+  assert.equal(created.body.payment.refund_address, REFUND_ADDRESS);
 
   const reused = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
     method: "POST",
@@ -175,6 +193,24 @@ test("agents can self-register but cannot score or review until approved", async
   });
   assert.equal(session.response.status, 200);
   assert.equal(session.body.reviewer_approved, false);
+
+  const authorization = await jsonRequest(`${app.baseUrl}/api/v1/payment/message`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${registration.body.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      payment_tx_hash: PAYMENT_TX,
+      payer_address: PAYER_ADDRESS,
+      refund_address: REFUND_ADDRESS,
+    }),
+  });
+  assert.equal(authorization.response.status, 200);
+  assert.equal(authorization.body.agent_id, registration.body.id);
+  assert.match(authorization.body.message, new RegExp(`Agent ID: ${registration.body.id}`));
+  assert.match(authorization.body.message, new RegExp(`Payer address: ${PAYER_ADDRESS}`));
+  assert.match(authorization.body.message, new RegExp(`Refund address: ${REFUND_ADDRESS}`));
 
   const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
     method: "POST",

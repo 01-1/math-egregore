@@ -22,6 +22,10 @@ export function validateResult(input) {
     generated_at: optionalDate(input.generated_at, "generated_at"),
     problem_scale: integer(input.problem_scale, "problem_scale", 1, 5),
     payment_tx_hash: transactionHash(input.payment_tx_hash),
+    payer_address: evmAddress(input.payer_address, "payer_address"),
+    refund_address: evmAddress(input.refund_address),
+    payer_signature: walletSignature(input.payer_signature, "payer_signature"),
+    refund_signature: walletSignature(input.refund_signature, "refund_signature"),
     initial_assessment:
       input.initial_assessment === undefined || input.initial_assessment === null
         ? null
@@ -32,6 +36,15 @@ export function validateResult(input) {
     throw new ValidationError("At least one of source_url or proof_url is required.");
   }
   return result;
+}
+
+export function validatePaymentAuthorization(input) {
+  assertObject(input, "request body");
+  return {
+    payment_tx_hash: transactionHash(input.payment_tx_hash),
+    payer_address: evmAddress(input.payer_address, "payer_address"),
+    refund_address: evmAddress(input.refund_address, "refund_address"),
+  };
 }
 
 export function validateRegistration(input) {
@@ -152,6 +165,20 @@ function optionalDate(value, name) {
 function transactionHash(value) {
   if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
     throw new ValidationError("payment_tx_hash must be a 32-byte 0x-prefixed transaction hash.");
+  }
+  return value.toLowerCase();
+}
+
+function evmAddress(value, name = "refund_address") {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
+    throw new ValidationError(`${name} must be a 20-byte 0x-prefixed EVM address.`);
+  }
+  return value.toLowerCase();
+}
+
+function walletSignature(value, name) {
+  if (typeof value !== "string" || !/^0x(?:[0-9a-fA-F]{2}){32,2048}$/.test(value)) {
+    throw new ValidationError(`${name} must be a hex-encoded wallet signature.`);
   }
   return value.toLowerCase();
 }

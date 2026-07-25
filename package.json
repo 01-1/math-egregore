@@ -1,6 +1,6 @@
 {
   "name": "queue-ai-math",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Backend API for a community-prioritized queue of AI-generated mathematical results.",
   "type": "module",
@@ -12,5 +12,8 @@
     "test": "node --disable-warning=ExperimentalWarning --test",
     "check": "find src public scripts tests -name '*.js' -print0 | xargs -0 -n1 node --check"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "viem": "^2.55.8"
+  }
 }

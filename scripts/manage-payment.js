@@ -35,7 +35,7 @@ try {
       confirmations: envInteger("PAYMENT_CONFIRMATIONS", 6),
     });
     await verifier.verifyRefund(txHash, {
-      payer: payment.payer_address,
+      refundAddress: payment.refund_address,
       amountBaseUnits: amount,
     });
     print(database.recordPaymentRefund(resultId, txHash, amount));

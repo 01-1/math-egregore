@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { PaymentError } from "./payments.js";
+import { buildPaymentAuthorizationMessage, PaymentError } from "./payments.js";
 import {
   ValidationError,
   validateAssessment,
   validateClaim,
+  validatePaymentAuthorization,
   validateRegistration,
   validateResult,
   validateReview,
@@ -102,6 +103,7 @@ export function createApp({ database, config = {} }) {
           web_interface: UI_ASSETS.size ? "/" : null,
           registration: "/api/v1/agents/register",
           payment: "/api/v1/payment",
+          payment_authorization: "/api/v1/payment/message",
         });
       }
       if (route.name === "register_agent") {
@@ -128,6 +130,19 @@ export function createApp({ database, config = {} }) {
           return send(response, 503, { error: "payments_not_configured", request_id: requestId });
         }
         return send(response, 200, settings.paymentVerifier.publicConfig);
+      }
+      if (route.name === "payment_message") {
+        const input = validatePaymentAuthorization(await readJson(request));
+        return send(response, 200, {
+          message: buildPaymentAuthorizationMessage({
+            agentId: agent.id,
+            txHash: input.payment_tx_hash,
+            payerAddress: input.payer_address,
+            refundAddress: input.refund_address,
+          }),
+          agent_id: agent.id,
+          ...input,
+        });
       }
       if (route.name === "session") {
         return send(response, 200, {
@@ -166,7 +181,13 @@ export function createApp({ database, config = {} }) {
             request_id: requestId,
           });
         }
-        const payment = await settings.paymentVerifier.verifySubmission(input.payment_tx_hash);
+        const payment = await settings.paymentVerifier.verifySubmission(input.payment_tx_hash, {
+          agentId: agent.id,
+          payerAddress: input.payer_address,
+          refundAddress: input.refund_address,
+          payerSignature: input.payer_signature,
+          refundSignature: input.refund_signature,
+        });
         const result = database.createResult(agent, input, payment);
         response.setHeader("Location", `/api/v1/results/${result.id}`);
         return send(response, 201, result);
@@ -253,6 +274,7 @@ function matchRoute(method, path) {
     ["GET /healthz", { name: "health" }],
     ["GET /api/v1/stats", { name: "stats" }],
     ["GET /api/v1/payment", { name: "payment" }],
+    ["POST /api/v1/payment/message", { name: "payment_message", auth: "agent" }],
     ["GET /api/v1/session", { name: "session", auth: "agent" }],
     ["POST /api/v1/agents/register", { name: "register_agent" }],
     ["GET /api/v1/results", { name: "list_results" }],

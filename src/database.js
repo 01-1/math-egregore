@@ -93,6 +93,9 @@ export class QueueDatabase {
         token_address TEXT NOT NULL,
         payer_address TEXT NOT NULL,
         recipient_address TEXT NOT NULL,
+        refund_address TEXT,
+        payer_signature TEXT,
+        refund_signature TEXT,
         amount_base_units TEXT NOT NULL,
         required_base_units TEXT NOT NULL,
         confirmed_block INTEGER NOT NULL,
@@ -138,6 +141,10 @@ export class QueueDatabase {
       "problem_scale",
       "INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5)",
     );
+    this.ensureColumn("payments", "refund_address", "TEXT");
+    this.ensureColumn("payments", "payer_signature", "TEXT");
+    this.ensureColumn("payments", "refund_signature", "TEXT");
+    this.db.exec("UPDATE payments SET refund_address = payer_address WHERE refund_address IS NULL");
   }
 
   ensureColumn(table, column, definition) {
@@ -265,9 +272,10 @@ export class QueueDatabase {
         .prepare(`
           INSERT INTO payments (
             id, result_id, tx_hash, chain_id, token_address, payer_address,
-            recipient_address, amount_base_units, required_base_units,
-            confirmed_block, log_index, paid_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            recipient_address, refund_address, payer_signature, refund_signature,
+            amount_base_units, required_base_units, confirmed_block, log_index,
+            paid_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           randomUUID(),
@@ -277,6 +285,9 @@ export class QueueDatabase {
           payment.token_address,
           payment.payer_address,
           payment.recipient_address,
+          payment.refund_address,
+          payment.payer_signature,
+          payment.refund_signature,
           payment.amount_base_units,
           payment.required_base_units,
           payment.confirmed_block,
@@ -720,7 +731,10 @@ function publicPayment(payment) {
     token_address: payment.token_address,
     tx_hash: payment.tx_hash,
     payer_address: payment.payer_address,
+    refund_address: payment.refund_address,
     recipient_address: payment.recipient_address,
+    payer_signature: payment.payer_signature,
+    refund_signature: payment.refund_signature,
     paid_base_units: paid.toString(),
     paid_usdc: formatUsdc(paid),
     verification_spent_base_units: spent.toString(),

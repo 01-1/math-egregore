@@ -1,3 +1,6 @@
+import { createPublicClient, http } from "viem";
+import { base } from "viem/chains";
+
 const TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
@@ -21,6 +24,7 @@ export class BaseUsdcVerifier {
     feeBaseUnits,
     confirmations = 6,
     fetchImpl = fetch,
+    verifyMessageImpl = null,
   }) {
     if (!rpcUrl) throw new Error("BASE_RPC_URL is required.");
     if (!isAddress(recipient)) throw new Error("PAYMENT_RECIPIENT must be a 0x-prefixed EVM address.");
@@ -35,6 +39,10 @@ export class BaseUsdcVerifier {
     this.feeBaseUnits = feeBaseUnits;
     this.confirmations = confirmations;
     this.fetchImpl = fetchImpl;
+    const publicClient = createPublicClient({ chain: base, transport: http(rpcUrl) });
+    this.verifyMessageImpl =
+      verifyMessageImpl ??
+      ((parameters) => publicClient.verifyMessage(parameters));
   }
 
   get publicConfig() {
@@ -49,21 +57,79 @@ export class BaseUsdcVerifier {
       fee_usdc: formatUsdc(this.feeBaseUnits),
       confirmations: this.confirmations,
       refund_mode: "manual",
-      refund_destination: "USDC Transfer sender address",
+      refund_destination: "Authenticated refund address",
+      signature_scheme: "EIP-191 personal_sign",
     };
   }
 
-  async verifySubmission(txHash) {
-    return this.verifyTransfer(txHash, {
+  async verifySubmission(
+    txHash,
+    {
+      agentId,
+      payerAddress,
+      refundAddress,
+      payerSignature,
+      refundSignature,
+    },
+  ) {
+    if (!isAddress(payerAddress)) {
+      throw new PaymentError("invalid_payer_address", "payer_address must be a 0x-prefixed EVM address.");
+    }
+    if (!isAddress(refundAddress)) {
+      throw new PaymentError("invalid_refund_address", "refund_address must be a 0x-prefixed EVM address.");
+    }
+    if (!isSignature(payerSignature) || !isSignature(refundSignature)) {
+      throw new PaymentError(
+        "invalid_payment_signature",
+        "payer_signature and refund_signature must be hex-encoded wallet signatures.",
+      );
+    }
+    const normalizedPayerAddress = checksumAgnostic(payerAddress);
+    const normalizedRefundAddress = checksumAgnostic(refundAddress);
+    const message = buildPaymentAuthorizationMessage({
+      agentId,
+      txHash: txHash.toLowerCase(),
+      payerAddress: normalizedPayerAddress,
+      refundAddress: normalizedRefundAddress,
+    });
+    await this.requireValidSignature(normalizedPayerAddress, message, payerSignature, "payer");
+    await this.requireValidSignature(normalizedRefundAddress, message, refundSignature, "refund");
+
+    const payment = await this.verifyTransfer(txHash, {
+      from: normalizedPayerAddress,
       to: this.recipient,
       minimumAmount: this.feeBaseUnits,
     });
+    return {
+      ...payment,
+      refund_address: normalizedRefundAddress,
+      payer_signature: payerSignature.toLowerCase(),
+      refund_signature: refundSignature.toLowerCase(),
+    };
   }
 
-  async verifyRefund(txHash, { payer, amountBaseUnits }) {
+  async requireValidSignature(address, message, signature, label) {
+    let valid;
+    try {
+      valid = await this.verifyMessageImpl({ address, message, signature });
+    } catch {
+      throw new PaymentError(
+        "invalid_payment_signature",
+        `The ${label}-address signature could not be verified.`,
+      );
+    }
+    if (!valid) {
+      throw new PaymentError(
+        "invalid_payment_signature",
+        `The ${label} signature was not produced by the specified ${label} address.`,
+      );
+    }
+  }
+
+  async verifyRefund(txHash, { refundAddress, amountBaseUnits }) {
     return this.verifyTransfer(txHash, {
       from: this.recipient,
-      to: payer,
+      to: refundAddress,
       minimumAmount: amountBaseUnits,
       exactAmount: true,
     });
@@ -185,8 +251,32 @@ export function isTransactionHash(value) {
   return typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value);
 }
 
+export function buildPaymentAuthorizationMessage({
+  agentId,
+  txHash,
+  payerAddress,
+  refundAddress,
+}) {
+  return [
+    "Math Scrutiny Queue payment authorization",
+    "Version: 1",
+    "Site: math.eg.rego.re",
+    `Chain ID: ${BASE_MAINNET_CHAIN_ID}`,
+    `Agent ID: ${agentId}`,
+    `Payment transaction: ${txHash.toLowerCase()}`,
+    `Payer address: ${payerAddress.toLowerCase()}`,
+    `Refund address: ${refundAddress.toLowerCase()}`,
+    "",
+    "The payer authorizes this payment for one submission. The refund address accepts any unused verification balance.",
+  ].join("\n");
+}
+
 function isAddress(value) {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
+}
+
+function isSignature(value) {
+  return typeof value === "string" && /^0x(?:[0-9a-fA-F]{2}){32,2048}$/.test(value);
 }
 
 function checksumAgnostic(value) {

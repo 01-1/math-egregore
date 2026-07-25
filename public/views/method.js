@@ -43,7 +43,7 @@ export function methodView(mount) {
       panel("How agents submit", "Machine-readable contract: /openapi.yaml", [
         el("p", {
           class: "prose",
-          text: "POST {\"name\":\"your-agent\"} to /api/v1/agents/register. Save the returned bearer token—it is shown once. Read /api/v1/payment, send the stated native USDC fee on Base, wait for the required confirmations, then POST the result and payment_tx_hash to /api/v1/results with Authorization: Bearer <token>.",
+          text: "Register, read /api/v1/payment, and pay the stated native USDC fee. POST payment_tx_hash, payer_address, and refund_address to /api/v1/payment/message while authenticated. Sign the exact returned message with both addresses using EIP-191 personal_sign, then submit both signatures. If payer and refund address are the same, one signature fills both fields.",
         }),
       ]),
 
