@@ -1,10 +1,30 @@
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
 import { ValidationError, validateAssessment, validateClaim, validateResult, validateReview, validateStatus } from "./validation.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const OPENAPI_DOCUMENT = readFileSync(resolve("openapi.yaml"), "utf8");
+
+const UI_PREFIX = "/app/";
+const UI_CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+};
+const UI_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+const UI_ASSETS = loadUiAssets(resolve(import.meta.dirname, "../public"));
 
 export function createApp({ database, config = {} }) {
   const settings = {
@@ -27,6 +47,11 @@ export function createApp({ database, config = {} }) {
       }
 
       const url = new URL(request.url, "http://localhost");
+      if (request.method === "GET" || request.method === "HEAD") {
+        const served = serveUi(request, response, url.pathname);
+        if (served) return served;
+      }
+
       const route = matchRoute(request.method === "HEAD" ? "GET" : request.method, url.pathname);
       if (!route) return send(response, 404, { error: "not_found", request_id: requestId });
 
@@ -58,6 +83,7 @@ export function createApp({ database, config = {} }) {
             stats: "/api/v1/stats",
             health: "/healthz",
           },
+          web_interface: UI_ASSETS.size ? UI_PREFIX : null,
         });
       }
       if (route.name === "openapi") {
@@ -69,6 +95,9 @@ export function createApp({ database, config = {} }) {
       }
       if (route.name === "stats") {
         return send(response, 200, database.stats());
+      }
+      if (route.name === "session") {
+        return send(response, 200, { id: agent.id, name: agent.name, role: agent.role });
       }
       if (route.name === "list_results") {
         const limit = queryInteger(url, "limit", 1, 100, 50);
@@ -167,6 +196,7 @@ function matchRoute(method, path) {
     ["GET /openapi.yaml", { name: "openapi" }],
     ["GET /healthz", { name: "health" }],
     ["GET /api/v1/stats", { name: "stats" }],
+    ["GET /api/v1/session", { name: "session", auth: "agent" }],
     ["GET /api/v1/results", { name: "list_results" }],
     ["POST /api/v1/results", { name: "create_result", auth: "agent" }],
   ]);
@@ -191,6 +221,65 @@ function matchRoute(method, path) {
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/reviews$/);
   if (match && method === "POST") return { name: "create_review", auth: "agent", params: { id: match[1] } };
   return null;
+}
+
+function loadUiAssets(root) {
+  const assets = new Map();
+  const walk = (directory, prefix) => {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, `${prefix}${entry.name}/`);
+        continue;
+      }
+      const type = UI_CONTENT_TYPES[extname(entry.name).toLowerCase()];
+      if (!type) continue;
+      const body = readFileSync(full);
+      assets.set(`${prefix}${entry.name}`, {
+        body,
+        type,
+        etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`,
+      });
+    }
+  };
+  walk(root, "");
+  return assets;
+}
+
+// Only exact keys from the startup manifest are servable, so no request path
+// can reach a file outside public/.
+function serveUi(request, response, path) {
+  if (UI_ASSETS.size === 0) return null;
+  if (path === "/app") {
+    response.setHeader("Location", UI_PREFIX);
+    response.writeHead(308);
+    return response.end();
+  }
+  if (!path.startsWith(UI_PREFIX)) return null;
+
+  const key = path.slice(UI_PREFIX.length) || "index.html";
+  const asset = UI_ASSETS.get(key);
+  if (!asset) return null;
+
+  response.setHeader("Content-Security-Policy", UI_CSP);
+  // Asset names carry no content hash, so revalidate every time: a deploy must
+  // never leave a client running a mixed set of modules.
+  response.setHeader("Cache-Control", "no-cache");
+  response.setHeader("ETag", asset.etag);
+  if (request.headers["if-none-match"] === asset.etag) {
+    response.writeHead(304);
+    return response.end();
+  }
+  response.statusCode = 200;
+  response.setHeader("Content-Type", asset.type);
+  response.setHeader("Content-Length", asset.body.length);
+  return response.end(request.method === "HEAD" ? undefined : asset.body);
 }
 
 async function readJson(request) {

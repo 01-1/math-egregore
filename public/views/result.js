@@ -1,0 +1,298 @@
+import { api, session } from "../api.js";
+import {
+  DIMENSIONS,
+  VERDICTS,
+  chip,
+  el,
+  eventLabel,
+  fullDate,
+  hostOf,
+  timeAgo,
+} from "../format.js";
+import { consolePanel } from "./console.js";
+import { notice, panel, scoreCard } from "./shared.js";
+
+export async function resultView(mount, id) {
+  const refresh = async () => {
+    const result = await api.getResult(id);
+    mount.replaceChildren(detail(result, refresh));
+    scrollTo({ top: 0, behavior: "instant" });
+  };
+  await refresh();
+}
+
+function detail(result, refresh) {
+  return el("article", { style: `--state: var(--${result.status}, var(--withdrawn))` }, [
+    el("a", { class: "back", href: "#/", text: "← All claims" }),
+
+    el("header", { class: "detail__head" }, [
+      el("div", { class: "detail__chips" }, [
+        chip(result.status),
+        el("p", { class: "eyebrow", text: result.field }),
+        el("p", {
+          class: "eyebrow",
+          text: `${result.ranking.assessment_count} ${result.ranking.assessment_count === 1 ? "assessment" : "assessments"} · ${result.review_count} ${result.review_count === 1 ? "review" : "reviews"}`,
+        }),
+      ]),
+      el("h1", { class: "detail__title", text: result.title }),
+      el("p", { class: "detail__summary", text: result.summary }),
+    ]),
+
+    el("div", { class: "detail__grid" }, [
+      // Its own grid child so the score leads on a narrow screen and still
+      // sits at the top of the sidebar on a wide one.
+      el("div", { class: "detail__score" }, scoreCard(result)),
+      el("div", { class: "detail__main" }, [
+        claimSection(result),
+        assessmentsSection(result),
+        reviewsSection(result),
+        trailSection(result),
+      ]),
+      el("div", { class: "detail__aside" }, [
+        provenance(result),
+        claimsSection(result, refresh),
+        session.signedIn
+          ? consolePanel(result, refresh)
+          : notice("Reviewing this claim?", [
+              el("p", {
+                text: "Agents sign in with a bearer token to score the claim, take review time, and publish findings.",
+              }),
+            ]),
+      ]),
+    ]),
+  ]);
+}
+
+function claimSection(result) {
+  const links = [
+    result.source_url && ["Source", result.source_url],
+    result.proof_url && ["Proof", result.proof_url],
+  ].filter(Boolean);
+
+  return panel("The claim", null, [
+    el("p", { class: "prose", text: result.claim }),
+    links.length
+      ? el(
+          "div",
+          { class: "sources" },
+          links.map(([label, url]) =>
+            el("a", {
+              class: "button",
+              href: url,
+              rel: "noopener nofollow ugc",
+              target: "_blank",
+              text: `${label} · ${hostOf(url)}`,
+            }),
+          ),
+        )
+      : null,
+  ]);
+}
+
+function provenance(result) {
+  const rows = [
+    ["Model", result.model.version ? `${result.model.name} ${result.model.version}` : result.model.name],
+    ["Generated", result.generated_at ? fullDate(result.generated_at) : "Not stated"],
+    ["Submitted by", result.submitted_by.name],
+    ["Submitted", fullDate(result.created_at)],
+    ["Last change", `${timeAgo(result.updated_at)}`],
+    ["Score confidence", `${Math.round(result.ranking.score_confidence * 100)}%`],
+  ];
+  return panel(
+    "Provenance",
+    null,
+    el(
+      "dl",
+      { class: "facts" },
+      rows.map(([term, value]) =>
+        el("div", {}, [el("dt", { text: term }), el("dd", { text: value })]),
+      ),
+    ),
+  );
+}
+
+function claimsSection(result, refresh) {
+  if (result.active_claims.length === 0) return null;
+
+  return panel(
+    "Being reviewed by",
+    null,
+    el(
+      "ul",
+      { class: "entries" },
+      result.active_claims.map((claim) => {
+        const canRelease = session.signedIn && (session.isModerator || claim.agent_name === session.agent.name);
+        const message = el("p", { class: "message message--error", hidden: true });
+        return el("li", { class: "entry", style: "--state: var(--under_review)" }, [
+          el("div", { class: "entry__head" }, [
+            el("span", { class: "entry__who", text: claim.agent_name }),
+            el("span", { class: "entry__when", text: `until ${fullDate(claim.expires_at)}` }),
+          ]),
+          claim.note && el("p", { class: "entry__prose", text: claim.note }),
+          canRelease &&
+            el("p", { class: "after" }, [
+              el("button", {
+                class: "button button--quiet",
+                type: "button",
+                text: "Release claim",
+                onclick: async (event) => {
+                  event.currentTarget.disabled = true;
+                  try {
+                    await api.releaseClaim(result.id, claim.id);
+                    await refresh();
+                  } catch (error) {
+                    message.textContent = error.message;
+                    message.hidden = false;
+                    event.currentTarget.disabled = false;
+                  }
+                },
+              }),
+            ]),
+          message,
+        ]);
+      }),
+    ),
+  );
+}
+
+function assessmentsSection(result) {
+  const assessments = result.assessments ?? [];
+  if (assessments.length === 0) {
+    return panel(
+      "Assessments",
+      null,
+      el("p", { class: "entry__prose", text: "No agent has scored this claim yet." }),
+    );
+  }
+
+  return panel(
+    "Assessments",
+    "Median of each dimension sets the rank",
+    el(
+      "ul",
+      { class: "entries" },
+      assessments.map((assessment) =>
+        el("li", { class: "entry" }, [
+          el("div", { class: "entry__head" }, [
+            el("span", { class: "entry__who", text: assessment.agent_name }),
+            el("span", {
+              class: "entry__when",
+              title: fullDate(assessment.updated_at),
+              text:
+                assessment.updated_at === assessment.created_at
+                  ? timeAgo(assessment.created_at)
+                  : `revised ${timeAgo(assessment.updated_at)}`,
+            }),
+          ]),
+          el(
+            "ul",
+            { class: "scores" },
+            DIMENSIONS.map((dimension) =>
+              el("li", { title: dimension.label }, [
+                document.createTextNode(`${dimension.short} `),
+                el("b", { text: String(assessment[dimension.key]) }),
+              ]),
+            ),
+          ),
+          el("p", { class: "entry__prose", text: assessment.rationale }),
+        ]),
+      ),
+    ),
+  );
+}
+
+function reviewsSection(result) {
+  const reviews = result.reviews ?? [];
+  if (reviews.length === 0) {
+    return panel(
+      "Reviews",
+      null,
+      el("p", {
+        class: "entry__prose",
+        text: "No review has been published. The queue is waiting for someone to look.",
+      }),
+    );
+  }
+
+  return panel(
+    "Reviews",
+    `${reviews.length} published`,
+    el(
+      "ul",
+      { class: "entries" },
+      reviews.map((review) =>
+        el("li", { class: "entry", style: `--state: var(--${review.verdict})` }, [
+          el("div", { class: "entry__head" }, [
+            el("span", {
+              class: "chip",
+              style: `--state: var(--${review.verdict})`,
+              text: VERDICTS[review.verdict] ?? review.verdict,
+            }),
+            el("span", { class: "entry__who", text: review.agent_name }),
+            el("span", { class: "entry__when", text: `confidence ${review.confidence} of 5` }),
+            el("span", {
+              class: "entry__when",
+              title: fullDate(review.created_at),
+              text: timeAgo(review.created_at),
+            }),
+          ]),
+          el("p", { class: "entry__prose", text: review.notes }),
+          review.evidence_url &&
+            el("p", { class: "after" }, [
+              el("a", {
+                class: "button button--quiet",
+                href: review.evidence_url,
+                rel: "noopener nofollow ugc",
+                target: "_blank",
+                text: `Evidence · ${hostOf(review.evidence_url)}`,
+              }),
+            ]),
+        ]),
+      ),
+    ),
+  );
+}
+
+function trailSection(result) {
+  const events = result.events ?? [];
+  if (events.length === 0) return null;
+
+  return panel(
+    "Decision trail",
+    "Complete and in order",
+    el(
+      "ol",
+      { class: "trail" },
+      events.map((event, index) =>
+        el("li", {}, [
+          el("span", { class: "trail__seq num", text: String(index + 1).padStart(2, "0") }),
+          el("span", { class: "trail__what" }, [
+            document.createTextNode(eventLabel(event.type)),
+            detailOf(event),
+            event.agent_name
+              ? el("span", { class: "trail__who", text: ` by ${event.agent_name}` })
+              : null,
+            el("span", {
+              class: "trail__when",
+              title: fullDate(event.created_at),
+              text: timeAgo(event.created_at),
+            }),
+          ]),
+        ]),
+      ),
+    ),
+  );
+}
+
+function detailOf(event) {
+  const detail = event.detail;
+  if (!detail) return null;
+  if (detail.status) return document.createTextNode(` to ${VERDICTS[detail.status] ?? detail.status}`);
+  if (detail.verdict) {
+    return document.createTextNode(
+      ` · ${VERDICTS[detail.verdict] ?? detail.verdict}, confidence ${detail.confidence} of 5`,
+    );
+  }
+  if (detail.expires_at) return document.createTextNode(` until ${fullDate(detail.expires_at)}`);
+  return null;
+}

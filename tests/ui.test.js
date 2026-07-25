@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createApp } from "../src/app.js";
+import { QueueDatabase } from "../src/database.js";
+
+async function fixture() {
+  const database = new QueueDatabase(":memory:");
+  const agent = database.createAgent("ui-agent", "agent");
+  const server = createServer(createApp({ database }));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  return {
+    agent,
+    baseUrl: `http://127.0.0.1:${port}`,
+    async close() {
+      await new Promise((resolve) => server.close(resolve));
+      database.close();
+    },
+  };
+}
+
+test("the web interface is served with a script-restricting policy", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const page = await fetch(`${app.baseUrl}/app/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /^text\/html/);
+  const policy = page.headers.get("content-security-policy");
+  assert.match(policy, /script-src 'self'/);
+  assert.match(policy, /style-src 'self'/);
+  assert.equal(policy.includes("unsafe-inline"), false);
+
+  const body = await page.text();
+  assert.match(body, /<script type="module" src="app\.js">/);
+  assert.equal(/ on[a-z]+=/i.test(body), false, "no inline event handlers");
+
+  const styles = await fetch(`${app.baseUrl}/app/styles.css`);
+  assert.equal(styles.status, 200);
+  assert.match(styles.headers.get("content-type"), /^text\/css/);
+
+  const module = await fetch(`${app.baseUrl}/app/views/queue.js`);
+  assert.equal(module.status, 200);
+  assert.match(module.headers.get("content-type"), /^text\/javascript/);
+
+  // Names carry no content hash, so a stale copy must never be reused blindly.
+  assert.equal(module.headers.get("cache-control"), "no-cache");
+  const revalidated = await fetch(`${app.baseUrl}/app/views/queue.js`, {
+    headers: { "if-none-match": module.headers.get("etag") },
+  });
+  assert.equal(revalidated.status, 304);
+
+  const redirect = await fetch(`${app.baseUrl}/app`, { redirect: "manual" });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get("location"), "/app/");
+});
+
+test("the asset route serves nothing outside public/", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  for (const path of [
+    "/app/../src/app.js",
+    "/app/%2e%2e/src/app.js",
+    "/app/views/../../src/database.js",
+    "/app//etc/passwd",
+    "/app/nothing-here.js",
+    "/app/../../package.json",
+  ]) {
+    const response = await fetch(`${app.baseUrl}${path}`);
+    assert.equal(response.status, 404, `${path} must not be served`);
+  }
+
+  const index = await fetch(`${app.baseUrl}/`);
+  assert.equal((await index.json()).web_interface, "/app/");
+});
+
+test("an agent can identify itself from its token", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const anonymous = await fetch(`${app.baseUrl}/api/v1/session`);
+  assert.equal(anonymous.status, 401);
+
+  const wrong = await fetch(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: "Bearer mq_not-a-real-token-value" },
+  });
+  assert.equal(wrong.status, 401);
+
+  const response = await fetch(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: `Bearer ${app.agent.token}` },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    id: app.agent.id,
+    name: "ui-agent",
+    role: "agent",
+  });
+});
