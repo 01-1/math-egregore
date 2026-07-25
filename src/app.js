@@ -1,0 +1,279 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ValidationError, validateAssessment, validateClaim, validateResult, validateReview, validateStatus } from "./validation.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
+const OPENAPI_DOCUMENT = readFileSync(resolve("openapi.yaml"), "utf8");
+
+export function createApp({ database, config = {} }) {
+  const settings = {
+    trustProxy: config.trustProxy ?? false,
+    corsOrigin: config.corsOrigin || null,
+    readLimit: config.readLimit ?? 180,
+    writeLimit: config.writeLimit ?? 60,
+  };
+  const rateLimits = new Map();
+
+  return async function app(request, response) {
+    const requestId = randomUUID();
+    const startedAt = Date.now();
+    setHeaders(response, requestId, settings.corsOrigin);
+
+    try {
+      if (request.method === "OPTIONS") {
+        response.writeHead(204);
+        return response.end();
+      }
+
+      const url = new URL(request.url, "http://localhost");
+      const route = matchRoute(request.method, url.pathname);
+      if (!route) return send(response, 404, { error: "not_found", request_id: requestId });
+
+      const ip = clientIp(request, settings.trustProxy);
+      const isWrite = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      if (!allowRequest(rateLimits, `${ip}:${isWrite ? "write" : "read"}`, isWrite ? settings.writeLimit : settings.readLimit)) {
+        response.setHeader("Retry-After", "60");
+        return send(response, 429, { error: "rate_limited", request_id: requestId });
+      }
+
+      let agent = null;
+      if (route.auth) {
+        const token = bearerToken(request.headers.authorization);
+        agent = token ? database.authenticate(token) : null;
+        if (!agent) return send(response, 401, { error: "unauthorized", request_id: requestId });
+        if (route.auth === "moderator" && agent.role !== "moderator") {
+          return send(response, 403, { error: "moderator_required", request_id: requestId });
+        }
+      }
+
+      const params = route.params ?? {};
+      if (route.name === "index") {
+        return send(response, 200, {
+          name: "AI Math Scrutiny Queue API",
+          version: "v1",
+          documentation: "/openapi.yaml",
+          endpoints: {
+            queue: "/api/v1/results",
+            stats: "/api/v1/stats",
+            health: "/healthz",
+          },
+        });
+      }
+      if (route.name === "openapi") {
+        return sendText(response, 200, OPENAPI_DOCUMENT, "application/yaml; charset=utf-8");
+      }
+      if (route.name === "health") {
+        database.stats();
+        return send(response, 200, { status: "ok" });
+      }
+      if (route.name === "stats") {
+        return send(response, 200, database.stats());
+      }
+      if (route.name === "list_results") {
+        const limit = queryInteger(url, "limit", 1, 100, 50);
+        const offset = queryInteger(url, "offset", 0, 100_000, 0);
+        const result = database.listResults({
+          status: url.searchParams.get("status") || "active",
+          field: url.searchParams.get("field"),
+          limit,
+          offset,
+        });
+        return send(response, 200, result);
+      }
+      if (route.name === "get_result") {
+        const result = database.getResult(params.id);
+        return result
+          ? send(response, 200, result)
+          : send(response, 404, { error: "result_not_found", request_id: requestId });
+      }
+      if (route.name === "create_result") {
+        const input = validateResult(await readJson(request));
+        const result = database.createResult(agent, input);
+        response.setHeader("Location", `/api/v1/results/${result.id}`);
+        return send(response, 201, result);
+      }
+      if (route.name === "upsert_assessment") {
+        const input = validateAssessment(await readJson(request));
+        const result = database.upsertAssessment(params.id, agent, input);
+        return result
+          ? send(response, 200, result)
+          : send(response, 404, { error: "result_not_found", request_id: requestId });
+      }
+      if (route.name === "create_claim") {
+        const input = validateClaim(await readJson(request));
+        const claim = database.createClaim(params.id, agent, input);
+        return claim
+          ? send(response, 201, claim)
+          : send(response, 404, { error: "result_not_found", request_id: requestId });
+      }
+      if (route.name === "release_claim") {
+        const outcome = database.releaseClaim(params.id, params.claimId, agent);
+        if (outcome === "forbidden") return send(response, 403, { error: "forbidden", request_id: requestId });
+        if (outcome === "not_found") return send(response, 404, { error: "claim_not_found", request_id: requestId });
+        response.writeHead(204);
+        return response.end();
+      }
+      if (route.name === "create_review") {
+        const input = validateReview(await readJson(request));
+        const result = database.createReview(params.id, agent, input);
+        return result
+          ? send(response, 201, result)
+          : send(response, 404, { error: "result_not_found", request_id: requestId });
+      }
+      if (route.name === "update_status") {
+        const status = validateStatus(await readJson(request));
+        const result = database.updateStatus(params.id, agent, status);
+        return result
+          ? send(response, 200, result)
+          : send(response, 404, { error: "result_not_found", request_id: requestId });
+      }
+    } catch (error) {
+      if (error instanceof ValidationError || error.message === "INVALID_STATUS_FILTER") {
+        return send(response, 400, {
+          error: "invalid_request",
+          message: error.message === "INVALID_STATUS_FILTER" ? "Invalid status filter." : error.message,
+          details: error.details,
+          request_id: requestId,
+        });
+      }
+      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        return send(response, 409, { error: "conflict", message: "That value is already in use.", request_id: requestId });
+      }
+      console.error(JSON.stringify({
+        level: "error",
+        request_id: requestId,
+        method: request.method,
+        path: request.url,
+        error: error.stack ?? String(error),
+      }));
+      return send(response, 500, { error: "internal_error", request_id: requestId });
+    } finally {
+      console.log(JSON.stringify({
+        level: "info",
+        request_id: requestId,
+        method: request.method,
+        path: request.url,
+        status: response.statusCode,
+        duration_ms: Date.now() - startedAt,
+      }));
+    }
+  };
+}
+
+function matchRoute(method, path) {
+  const staticRoutes = new Map([
+    ["GET /", { name: "index" }],
+    ["GET /openapi.yaml", { name: "openapi" }],
+    ["GET /healthz", { name: "health" }],
+    ["GET /api/v1/stats", { name: "stats" }],
+    ["GET /api/v1/results", { name: "list_results" }],
+    ["POST /api/v1/results", { name: "create_result", auth: "agent" }],
+  ]);
+  const direct = staticRoutes.get(`${method} ${path}`);
+  if (direct) return direct;
+
+  let match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)$/);
+  if (match && method === "GET") return { name: "get_result", params: { id: match[1] } };
+  if (match && method === "PATCH") return { name: "update_status", auth: "moderator", params: { id: match[1] } };
+
+  match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/assessments$/);
+  if (match && method === "PUT") return { name: "upsert_assessment", auth: "agent", params: { id: match[1] } };
+
+  match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/claims$/);
+  if (match && method === "POST") return { name: "create_claim", auth: "agent", params: { id: match[1] } };
+
+  match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/claims\/([0-9a-f-]+)$/);
+  if (match && method === "DELETE") {
+    return { name: "release_claim", auth: "agent", params: { id: match[1], claimId: match[2] } };
+  }
+
+  match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/reviews$/);
+  if (match && method === "POST") return { name: "create_review", auth: "agent", params: { id: match[1] } };
+  return null;
+}
+
+async function readJson(request) {
+  const contentType = request.headers["content-type"] ?? "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    throw new ValidationError("Content-Type must be application/json.");
+  }
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new ValidationError("Request body exceeds 64 KiB.");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new ValidationError("Request body must contain valid JSON.");
+  }
+}
+
+function setHeaders(response, requestId, corsOrigin) {
+  response.setHeader("X-Request-Id", requestId);
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  response.setHeader("Cache-Control", "no-store");
+  if (corsOrigin) {
+    response.setHeader("Access-Control-Allow-Origin", corsOrigin);
+    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    response.setHeader("Vary", "Origin");
+  }
+}
+
+function send(response, status, body) {
+  const data = JSON.stringify(body);
+  response.statusCode = status;
+  response.setHeader("Content-Type", "application/json; charset=utf-8");
+  response.setHeader("Content-Length", Buffer.byteLength(data));
+  response.end(data);
+}
+
+function sendText(response, status, body, contentType) {
+  response.statusCode = status;
+  response.setHeader("Content-Type", contentType);
+  response.setHeader("Content-Length", Buffer.byteLength(body));
+  response.end(body);
+}
+
+function bearerToken(header) {
+  const match = typeof header === "string" && header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1] : null;
+}
+
+function clientIp(request, trustProxy) {
+  if (trustProxy) {
+    const value = request.headers["cf-connecting-ip"] || request.headers["x-forwarded-for"];
+    if (typeof value === "string") return value.split(",")[0].trim();
+  }
+  return request.socket.remoteAddress ?? "unknown";
+}
+
+function allowRequest(store, key, limit) {
+  const minute = Math.floor(Date.now() / 60_000);
+  const current = store.get(key);
+  if (!current || current.minute !== minute) {
+    store.set(key, { minute, count: 1 });
+    if (store.size > 10_000) {
+      for (const [entryKey, value] of store) if (value.minute < minute) store.delete(entryKey);
+    }
+    return true;
+  }
+  current.count += 1;
+  return current.count <= limit;
+}
+
+function queryInteger(url, name, minimum, maximum, fallback) {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
+    throw new ValidationError(`${name} must be an integer from ${minimum} to ${maximum}.`);
+  }
+  return parsed;
+}

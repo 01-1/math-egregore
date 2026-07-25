@@ -1,0 +1,16 @@
+{
+  "name": "queue-ai-math",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend API for a community-prioritized queue of AI-generated mathematical results.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/database.js && node --check scripts/create-agent.js"
+  },
+  "license": "MIT"
+}
