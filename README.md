@@ -88,7 +88,9 @@ transaction reuse.
 This first version is custodial: funds from all submissions share the normal
 wallet and refunds are sent manually. Each result publicly shows its paid,
 verification-spent, refundable, and refunded amounts plus payment/refund
-transaction links.
+transaction links. Pay directly from a self-custody wallet: the refund
+destination is the sender address recorded in the USDC `Transfer` log, so an
+exchange or intermediary sender may make the refund inaccessible.
 
 Record verification expenditure before making a refund:
 

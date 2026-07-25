@@ -114,7 +114,7 @@ export async function submitView(mount) {
       el("div", { class: "stack" }, [
         el("p", {
           class: "prose",
-          text: `On Base mainnet, send at least ${payment.fee_usdc} native USDC to ${payment.recipient}. Wait for ${payment.confirmations} confirmations, then paste the transaction hash below. Each transaction can fund only one submission.`,
+          text: `On Base mainnet, send at least ${payment.fee_usdc} native USDC to ${payment.recipient}. Pay directly from a self-custody address that can receive USDC: any refund goes back to the sender recorded in the Transfer log. Wait for ${payment.confirmations} confirmations, then paste the transaction hash below. Each transaction can fund only one submission.`,
         }),
         field(
           "Payment transaction",

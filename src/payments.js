@@ -49,6 +49,7 @@ export class BaseUsdcVerifier {
       fee_usdc: formatUsdc(this.feeBaseUnits),
       confirmations: this.confirmations,
       refund_mode: "manual",
+      refund_destination: "USDC Transfer sender address",
     };
   }
 
