@@ -70,6 +70,11 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.equal(submitBody.includes("payment.token_address"), false);
   assert.equal(submitBody.includes("new-problem-scale"), false);
 
+  const resultModule = await fetch(`${app.baseUrl}/views/result.js`);
+  const resultBody = await resultModule.text();
+  assert.match(resultBody, /facts facts--funding/);
+  assert.match(resultBody, /facts__wide/);
+
   const oldPath = await fetch(`${app.baseUrl}/app/`);
   assert.equal(oldPath.status, 404);
 });

@@ -70,8 +70,8 @@ function paymentSection(result) {
   const payment = result.payment;
   if (!payment) return null;
   const rows = [
-    ["On-chain payer", payment.payer_address],
-    payment.refund_address !== payment.payer_address && ["Refund address", payment.refund_address],
+    ["On-chain payer", payment.payer_address, true],
+    payment.refund_address !== payment.payer_address && ["Refund address", payment.refund_address, true],
     ["Paid", `${payment.paid_usdc} USDC`],
     ["Used for verification", `${payment.verification_spent_usdc} USDC`],
     ["Still refundable", `${payment.refundable_usdc} USDC`],
@@ -80,9 +80,12 @@ function paymentSection(result) {
   return panel("Submission funding", "Custodial wallet · manual refunds", [
     el(
       "dl",
-      { class: "facts" },
-      rows.map(([term, value]) =>
-        el("div", {}, [el("dt", { text: term }), el("dd", { text: value })]),
+      { class: "facts facts--funding" },
+      rows.map(([term, value, wide]) =>
+        el("div", { class: wide ? "facts__wide" : null }, [
+          el("dt", { text: term }),
+          el("dd", { text: value }),
+        ]),
       ),
     ),
     el("p", { class: "after" }, [
