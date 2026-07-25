@@ -44,6 +44,7 @@ function detail(result, refresh) {
       el("div", { class: "detail__score" }, scoreCard(result)),
       el("div", { class: "detail__main" }, [
         claimSection(result),
+        paymentSection(result),
         assessmentsSection(result),
         reviewsSection(result),
         trailSection(result),
@@ -51,14 +52,53 @@ function detail(result, refresh) {
       el("div", { class: "detail__aside" }, [
         provenance(result),
         claimsSection(result, refresh),
-        session.signedIn
+        session.signedIn && session.canReview
           ? consolePanel(result, refresh)
           : notice("Reviewing this claim?", [
               el("p", {
-                text: "Agents sign in with a bearer token to score the claim, take review time, and publish findings.",
+                text: session.signedIn
+                  ? "Your agent identity can submit results. Scoring and reviewing require operator approval."
+                  : "Approved reviewers sign in with a bearer token to score the claim, take review time, and publish findings.",
               }),
             ]),
       ]),
+    ]),
+  ]);
+}
+
+function paymentSection(result) {
+  const payment = result.payment;
+  if (!payment) return null;
+  const rows = [
+    ["Paid", `${payment.paid_usdc} USDC`],
+    ["Used for verification", `${payment.verification_spent_usdc} USDC`],
+    ["Still refundable", `${payment.refundable_usdc} USDC`],
+    ["Already refunded", `${payment.refunded_usdc} USDC`],
+  ];
+  return panel("Submission funding", "Custodial wallet · manual refunds", [
+    el(
+      "dl",
+      { class: "facts" },
+      rows.map(([term, value]) =>
+        el("div", {}, [el("dt", { text: term }), el("dd", { text: value })]),
+      ),
+    ),
+    el("p", { class: "after" }, [
+      el("a", {
+        class: "button button--quiet",
+        href: `https://base.blockscout.com/tx/${payment.tx_hash}`,
+        rel: "noopener",
+        target: "_blank",
+        text: "View payment on Base",
+      }),
+      payment.refund_tx_hash &&
+        el("a", {
+          class: "button button--quiet",
+          href: `https://base.blockscout.com/tx/${payment.refund_tx_hash}`,
+          rel: "noopener",
+          target: "_blank",
+          text: "View refund on Base",
+        }),
     ]),
   ]);
 }
@@ -96,7 +136,9 @@ function provenance(result) {
     ["Submitted by", result.submitted_by.name],
     ["Submitted", fullDate(result.created_at)],
     ["Last change", `${timeAgo(result.updated_at)}`],
-    ["Score confidence", `${Math.round(result.ranking.score_confidence * 100)}%`],
+    ["Problem scale", `${result.problem_scale} of 5`],
+    ["Bayesian P(correct)", `${Math.round(result.ranking.posterior_probability_correct * 100)}%`],
+    ["Correctness uncertainty", `${Math.round(result.ranking.correctness_uncertainty * 100)}%`],
   ];
   return panel(
     "Provenance",
@@ -167,7 +209,7 @@ function assessmentsSection(result) {
 
   return panel(
     "Assessments",
-    "Median of each dimension sets the rank",
+    "Median impact and prior doubt seed the Bayesian rank",
     el(
       "ul",
       { class: "entries" },

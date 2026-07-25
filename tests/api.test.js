@@ -5,12 +5,43 @@ import { once } from "node:events";
 import { createApp } from "../src/app.js";
 import { QueueDatabase } from "../src/database.js";
 
+const PAYMENT_TX = `0x${"ab".repeat(32)}`;
+const PAYMENT_RECIPIENT = "0x160c18de662440d50a989010e1ceFde57806dfae".toLowerCase();
+
 async function fixture() {
   const database = new QueueDatabase(":memory:");
   const submitter = database.createAgent("submitter", "agent");
   const assessor = database.createAgent("assessor", "agent");
   const moderator = database.createAgent("moderator", "moderator");
-  const server = createServer(createApp({ database }));
+  const paymentVerifier = {
+    publicConfig: {
+      network: "Base mainnet",
+      chain_id: 8453,
+      token: "USDC",
+      token_address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      token_decimals: 6,
+      recipient: PAYMENT_RECIPIENT,
+      fee_base_units: "5000000",
+      fee_usdc: "5",
+      confirmations: 6,
+      refund_mode: "manual",
+    },
+    async verifySubmission(txHash) {
+      assert.equal(txHash, PAYMENT_TX);
+      return {
+        tx_hash: txHash,
+        chain_id: 8453,
+        token_address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        payer_address: "0x1111111111111111111111111111111111111111",
+        recipient_address: PAYMENT_RECIPIENT,
+        amount_base_units: "5000000",
+        required_base_units: "5000000",
+        confirmed_block: 123,
+        log_index: 0,
+      };
+    },
+  };
+  const server = createServer(createApp({ database, config: { paymentVerifier } }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address();
@@ -38,6 +69,8 @@ function resultBody() {
     model_name: "Example Math Model",
     model_version: "2026-07",
     generated_at: "2026-07-20T12:00:00.000Z",
+    problem_scale: 4,
+    payment_tx_hash: PAYMENT_TX,
     initial_assessment: {
       community_impact: 5,
       correctness_uncertainty: 4,
@@ -82,6 +115,19 @@ test("submission requires authentication and validates input", async (t) => {
   assert.equal(created.body.title, resultBody().title);
   assert.equal(created.body.ranking.assessment_count, 1);
   assert.equal(created.body.events[0].type, "result_submitted");
+  assert.equal(created.body.payment.paid_usdc, "5");
+  assert.equal(created.body.payment.refundable_usdc, "5");
+
+  const reused = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${app.submitter.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ ...resultBody(), title: "A different candidate mathematical bound" }),
+  });
+  assert.equal(reused.response.status, 409);
+  assert.equal(reused.body.error, "payment_already_used");
 });
 
 test("only operator-approved active agents can authenticate", async (t) => {
@@ -109,6 +155,65 @@ test("only operator-approved active agents can authenticate", async (t) => {
   assert.ok(rotated.token.startsWith("mq_"));
   assert.equal(app.database.authenticate(app.assessor.token), null);
   assert.equal(app.database.authenticate(rotated.token).name, "assessor");
+});
+
+test("agents can self-register but cannot score or review until approved", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const registration = await jsonRequest(`${app.baseUrl}/api/v1/agents/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "self-registered-agent" }),
+  });
+  assert.equal(registration.response.status, 201);
+  assert.match(registration.body.token, /^mq_/);
+  assert.equal(registration.body.reviewer_approved, false);
+
+  const session = await jsonRequest(`${app.baseUrl}/api/v1/session`, {
+    headers: { authorization: `Bearer ${registration.body.token}` },
+  });
+  assert.equal(session.response.status, 200);
+  assert.equal(session.body.reviewer_approved, false);
+
+  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${registration.body.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(resultBody()),
+  });
+  assert.equal(created.response.status, 201);
+  assert.equal(created.body.ranking.assessment_count, 0);
+
+  const forbidden = await jsonRequest(
+    `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${registration.body.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(resultBody().initial_assessment),
+    },
+  );
+  assert.equal(forbidden.response.status, 403);
+  assert.equal(forbidden.body.error, "reviewer_approval_required");
+
+  assert.equal(app.database.approveAgent("self-registered-agent").reviewer_approved, true);
+  const approved = await jsonRequest(
+    `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${registration.body.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(resultBody().initial_assessment),
+    },
+  );
+  assert.equal(approved.response.status, 200);
 });
 
 test("independent assessments update queue ranking and are idempotent per agent", async (t) => {
@@ -215,6 +320,50 @@ test("claims, reviews, and moderator status changes are audited", async (t) => {
   assert.equal(moderated.body.status, "refuted");
   assert.deepEqual(
     moderated.body.events.map((event) => event.type),
-    ["result_submitted", "review_claimed", "review_submitted", "status_changed"],
+    [
+      "result_submitted",
+      "submission_fee_received",
+      "review_claimed",
+      "review_submitted",
+      "status_changed",
+    ],
+  );
+});
+
+test("verification spending and a manual refund remain publicly auditable", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const created = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${app.submitter.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(resultBody()),
+  });
+  const id = created.body.id;
+
+  const afterSpend = app.database.recordPaymentSpend(
+    id,
+    1_250_000n,
+    "Paid an approved verifier for checking the central lemma.",
+  );
+  assert.equal(afterSpend.verification_spent_usdc, "1.25");
+  assert.equal(afterSpend.refundable_usdc, "3.75");
+  assert.throws(
+    () => app.database.recordPaymentSpend(id, 4_000_000n, "Would exceed the remaining balance."),
+    /INVALID_PAYMENT_SPEND/,
+  );
+
+  const refundHash = `0x${"cd".repeat(32)}`;
+  app.database.recordPaymentRefund(id, refundHash, 3_750_000n);
+  const detail = await jsonRequest(`${app.baseUrl}/api/v1/results/${id}`);
+  assert.equal(detail.body.payment.refunded_usdc, "3.75");
+  assert.equal(detail.body.payment.refundable_usdc, "0");
+  assert.equal(detail.body.payment.refund_tx_hash, refundHash);
+  assert.deepEqual(
+    detail.body.events.slice(-2).map((event) => event.type),
+    ["verification_spend_recorded", "submission_balance_refunded"],
   );
 });

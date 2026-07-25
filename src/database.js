@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { formatUsdc } from "./payments.js";
 import { calculatePriority } from "./ranking.js";
 
 export class QueueDatabase {
@@ -26,6 +27,7 @@ export class QueueDatabase {
         token_hash TEXT NOT NULL UNIQUE,
         role TEXT NOT NULL CHECK (role IN ('agent', 'moderator')),
         active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        reviewer_approved INTEGER NOT NULL DEFAULT 1 CHECK (reviewer_approved IN (0, 1)),
         created_at TEXT NOT NULL
       ) STRICT;
 
@@ -40,6 +42,7 @@ export class QueueDatabase {
         model_name TEXT NOT NULL,
         model_version TEXT,
         generated_at TEXT,
+        problem_scale INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5),
         status TEXT NOT NULL DEFAULT 'queued'
           CHECK (status IN ('queued', 'under_review', 'verified', 'refuted', 'inconclusive', 'withdrawn')),
         submitted_by TEXT NOT NULL REFERENCES agents(id),
@@ -82,6 +85,32 @@ export class QueueDatabase {
         created_at TEXT NOT NULL
       ) STRICT;
 
+      CREATE TABLE IF NOT EXISTS payments (
+        id TEXT PRIMARY KEY,
+        result_id TEXT NOT NULL UNIQUE REFERENCES results(id) ON DELETE CASCADE,
+        tx_hash TEXT NOT NULL UNIQUE,
+        chain_id INTEGER NOT NULL,
+        token_address TEXT NOT NULL,
+        payer_address TEXT NOT NULL,
+        recipient_address TEXT NOT NULL,
+        amount_base_units TEXT NOT NULL,
+        required_base_units TEXT NOT NULL,
+        confirmed_block INTEGER NOT NULL,
+        log_index INTEGER NOT NULL,
+        refund_tx_hash TEXT UNIQUE,
+        refunded_base_units TEXT,
+        paid_at TEXT NOT NULL,
+        refunded_at TEXT
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS payment_spends (
+        id TEXT PRIMARY KEY,
+        result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+        amount_base_units TEXT NOT NULL,
+        note TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
@@ -96,35 +125,74 @@ export class QueueDatabase {
       CREATE INDEX IF NOT EXISTS idx_assessments_result ON assessments(result_id);
       CREATE INDEX IF NOT EXISTS idx_claims_result_expiry ON review_claims(result_id, expires_at);
       CREATE INDEX IF NOT EXISTS idx_reviews_result ON reviews(result_id);
+      CREATE INDEX IF NOT EXISTS idx_payment_spends_result ON payment_spends(result_id);
       CREATE INDEX IF NOT EXISTS idx_events_result ON events(result_id, id);
     `);
+    this.ensureColumn(
+      "agents",
+      "reviewer_approved",
+      "INTEGER NOT NULL DEFAULT 1 CHECK (reviewer_approved IN (0, 1))",
+    );
+    this.ensureColumn(
+      "results",
+      "problem_scale",
+      "INTEGER NOT NULL DEFAULT 3 CHECK (problem_scale BETWEEN 1 AND 5)",
+    );
   }
 
-  createAgent(name, role = "agent", suppliedToken = null) {
+  ensureColumn(table, column, definition) {
+    const exists = this.db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .some((candidate) => candidate.name === column);
+    if (!exists) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+
+  createAgent(name, role = "agent", suppliedToken = null, reviewerApproved = true) {
     if (!["agent", "moderator"].includes(role)) throw new Error("Invalid role.");
     const token = suppliedToken ?? `mq_${randomBytes(32).toString("base64url")}`;
     const id = randomUUID();
     this.db
-      .prepare("INSERT INTO agents (id, name, token_hash, role, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, name, hashToken(token), role, now());
-    return { id, name, role, token };
+      .prepare(`
+        INSERT INTO agents (id, name, token_hash, role, active, reviewer_approved, created_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
+      `)
+      .run(id, name, hashToken(token), role, reviewerApproved ? 1 : 0, now());
+    return { id, name, role, active: true, reviewer_approved: reviewerApproved, token };
+  }
+
+  registerAgent(name) {
+    return this.createAgent(name, "agent", null, false);
   }
 
   listAgents() {
     return this.db
       .prepare(`
-        SELECT id, name, role, active, created_at
+        SELECT id, name, role, active, reviewer_approved, created_at
         FROM agents
         ORDER BY created_at, name
       `)
       .all()
-      .map((agent) => ({ ...agent, active: Boolean(agent.active) }));
+      .map((agent) => ({
+        ...agent,
+        active: Boolean(agent.active),
+        reviewer_approved: Boolean(agent.reviewer_approved),
+      }));
   }
 
   setAgentActive(name, active) {
     const result = this.db
       .prepare("UPDATE agents SET active = ? WHERE name = ?")
       .run(active ? 1 : 0, name);
+    if (result.changes === 0) return null;
+    return this.listAgents().find((agent) => agent.name === name);
+  }
+
+  approveAgent(name, role = "agent") {
+    if (!["agent", "moderator"].includes(role)) throw new Error("Invalid role.");
+    const result = this.db
+      .prepare("UPDATE agents SET reviewer_approved = 1, role = ? WHERE name = ?")
+      .run(role, name);
     if (result.changes === 0) return null;
     return this.listAgents().find((agent) => agent.name === name);
   }
@@ -143,18 +211,26 @@ export class QueueDatabase {
     if (typeof token !== "string" || token.length < 20) return null;
     const candidate = Buffer.from(hashToken(token));
     const rows = this.db
-      .prepare("SELECT id, name, token_hash, role FROM agents WHERE active = 1")
+      .prepare(`
+        SELECT id, name, token_hash, role, reviewer_approved
+        FROM agents WHERE active = 1
+      `)
       .all();
     for (const row of rows) {
       const stored = Buffer.from(row.token_hash);
       if (candidate.length === stored.length && timingSafeEqual(candidate, stored)) {
-        return { id: row.id, name: row.name, role: row.role };
+        return {
+          id: row.id,
+          name: row.name,
+          role: row.role,
+          reviewer_approved: Boolean(row.reviewer_approved),
+        };
       }
     }
     return null;
   }
 
-  createResult(agent, input) {
+  createResult(agent, input, payment) {
     const id = randomUUID();
     const timestamp = now();
     this.db.exec("BEGIN IMMEDIATE");
@@ -163,8 +239,8 @@ export class QueueDatabase {
         .prepare(`
           INSERT INTO results (
             id, title, summary, claim, field, source_url, proof_url, model_name,
-            model_version, generated_at, submitted_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            model_version, generated_at, problem_scale, submitted_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           id,
@@ -177,12 +253,47 @@ export class QueueDatabase {
           input.model_name,
           input.model_version,
           input.generated_at,
+          input.problem_scale,
           agent.id,
           timestamp,
           timestamp,
         );
-      this.upsertAssessmentInner(id, agent.id, input.initial_assessment, timestamp);
+      if (agent.reviewer_approved && input.initial_assessment) {
+        this.upsertAssessmentInner(id, agent.id, input.initial_assessment, timestamp);
+      }
+      this.db
+        .prepare(`
+          INSERT INTO payments (
+            id, result_id, tx_hash, chain_id, token_address, payer_address,
+            recipient_address, amount_base_units, required_base_units,
+            confirmed_block, log_index, paid_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          randomUUID(),
+          id,
+          payment.tx_hash,
+          payment.chain_id,
+          payment.token_address,
+          payment.payer_address,
+          payment.recipient_address,
+          payment.amount_base_units,
+          payment.required_base_units,
+          payment.confirmed_block,
+          payment.log_index,
+          timestamp,
+        );
       this.addEvent(id, agent.id, "result_submitted", null, timestamp);
+      this.addEvent(
+        id,
+        agent.id,
+        "submission_fee_received",
+        {
+          tx_hash: payment.tx_hash,
+          amount_base_units: payment.amount_base_units,
+        },
+        timestamp,
+      );
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -270,9 +381,14 @@ export class QueueDatabase {
         WHERE c.result_id = ? AND c.expires_at > ? ORDER BY c.claimed_at
       `)
       .all(row.id, now());
-    const reviewCount = this.db
-      .prepare("SELECT count(*) AS count FROM reviews WHERE result_id = ?")
-      .get(row.id).count;
+    const reviews = this.db
+      .prepare(`
+        SELECT v.id, a.name AS agent_name, v.verdict, v.confidence,
+          v.notes, v.evidence_url, v.created_at
+        FROM reviews v JOIN agents a ON a.id = v.agent_id
+        WHERE v.result_id = ? ORDER BY v.created_at
+      `)
+      .all(row.id);
 
     const result = {
       id: row.id,
@@ -284,24 +400,19 @@ export class QueueDatabase {
       proof_url: row.proof_url,
       model: { name: row.model_name, version: row.model_version },
       generated_at: row.generated_at,
+      problem_scale: row.problem_scale,
       status: row.status,
       submitted_by: { id: row.submitted_by, name: row.submitted_by_name },
       created_at: row.created_at,
       updated_at: row.updated_at,
-      ranking: calculatePriority(assessments, row.created_at),
+      ranking: calculatePriority(assessments, reviews, row.problem_scale),
+      payment: this.getPayment(row.id),
       active_claims: activeClaims,
-      review_count: reviewCount,
+      review_count: reviews.length,
     };
     if (includeDetail) {
       result.assessments = assessments;
-      result.reviews = this.db
-        .prepare(`
-          SELECT v.id, a.name AS agent_name, v.verdict, v.confidence,
-            v.notes, v.evidence_url, v.created_at
-          FROM reviews v JOIN agents a ON a.id = v.agent_id
-          WHERE v.result_id = ? ORDER BY v.created_at
-        `)
-        .all(row.id);
+      result.reviews = reviews;
       result.events = this.db
         .prepare(`
           SELECT e.id, e.type, e.detail, e.created_at, a.name AS agent_name
@@ -356,9 +467,9 @@ export class QueueDatabase {
         agentId,
         input.community_impact,
         input.correctness_uncertainty,
-        input.verification_tractability,
-        input.novelty,
-        input.time_sensitivity,
+        0,
+        0,
+        0,
         input.rationale,
         timestamp,
         timestamp,
@@ -483,6 +594,101 @@ export class QueueDatabase {
     };
   }
 
+  paymentTransactionUsed(txHash) {
+    return Boolean(this.db.prepare("SELECT 1 FROM payments WHERE tx_hash = ?").get(txHash.toLowerCase()));
+  }
+
+  getPayment(resultId) {
+    const payment = this.db
+      .prepare(`
+        SELECT p.*, COALESCE((
+          SELECT sum(CAST(s.amount_base_units AS INTEGER))
+          FROM payment_spends s WHERE s.result_id = p.result_id
+        ), 0) AS spent_base_units
+        FROM payments p WHERE p.result_id = ?
+      `)
+      .get(resultId);
+    return payment ? publicPayment(payment) : null;
+  }
+
+  listPayments() {
+    return this.db
+      .prepare(`
+        SELECT p.*, r.title, COALESCE((
+          SELECT sum(CAST(s.amount_base_units AS INTEGER))
+          FROM payment_spends s WHERE s.result_id = p.result_id
+        ), 0) AS spent_base_units
+        FROM payments p JOIN results r ON r.id = p.result_id
+        ORDER BY p.paid_at
+      `)
+      .all()
+      .map((payment) => ({ ...publicPayment(payment), title: payment.title }));
+  }
+
+  recordPaymentSpend(resultId, amountBaseUnits, note) {
+    const payment = this.getPayment(resultId);
+    if (!payment) return null;
+    const amount = BigInt(amountBaseUnits);
+    if (amount <= 0n || amount > BigInt(payment.refundable_base_units)) {
+      throw new Error("INVALID_PAYMENT_SPEND");
+    }
+    const timestamp = now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(`
+          INSERT INTO payment_spends (id, result_id, amount_base_units, note, created_at)
+          VALUES (?, ?, ?, ?, ?)
+        `)
+        .run(randomUUID(), resultId, amount.toString(), note, timestamp);
+      this.addEvent(
+        resultId,
+        null,
+        "verification_spend_recorded",
+        { amount_base_units: amount.toString(), note },
+        timestamp,
+      );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.getPayment(resultId);
+  }
+
+  recordPaymentRefund(resultId, txHash, amountBaseUnits) {
+    const payment = this.getPayment(resultId);
+    if (!payment) return null;
+    if (payment.refund_tx_hash) throw new Error("PAYMENT_ALREADY_REFUNDED");
+    const amount = BigInt(amountBaseUnits);
+    if (amount !== BigInt(payment.refundable_base_units)) {
+      throw new Error("INVALID_REFUND_AMOUNT");
+    }
+    const timestamp = now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(`
+          UPDATE payments
+          SET refund_tx_hash = ?, refunded_base_units = ?, refunded_at = ?
+          WHERE result_id = ?
+        `)
+        .run(txHash.toLowerCase(), amount.toString(), timestamp, resultId);
+      this.addEvent(
+        resultId,
+        null,
+        "submission_balance_refunded",
+        { tx_hash: txHash.toLowerCase(), amount_base_units: amount.toString() },
+        timestamp,
+      );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.getPayment(resultId);
+  }
+
   resultExists(id) {
     return Boolean(this.db.prepare("SELECT 1 FROM results WHERE id = ?").get(id));
   }
@@ -500,4 +706,31 @@ function hashToken(token) {
 
 function now() {
   return new Date().toISOString();
+}
+
+function publicPayment(payment) {
+  const paid = BigInt(payment.amount_base_units);
+  const spent = BigInt(payment.spent_base_units);
+  const refunded = BigInt(payment.refunded_base_units ?? 0);
+  const refundable = paid - spent - refunded;
+  return {
+    network: "Base mainnet",
+    chain_id: payment.chain_id,
+    token: "USDC",
+    token_address: payment.token_address,
+    tx_hash: payment.tx_hash,
+    payer_address: payment.payer_address,
+    recipient_address: payment.recipient_address,
+    paid_base_units: paid.toString(),
+    paid_usdc: formatUsdc(paid),
+    verification_spent_base_units: spent.toString(),
+    verification_spent_usdc: formatUsdc(spent),
+    refunded_base_units: refunded.toString(),
+    refunded_usdc: formatUsdc(refunded),
+    refundable_base_units: refundable.toString(),
+    refundable_usdc: formatUsdc(refundable),
+    refund_tx_hash: payment.refund_tx_hash,
+    paid_at: payment.paid_at,
+    refunded_at: payment.refunded_at,
+  };
 }

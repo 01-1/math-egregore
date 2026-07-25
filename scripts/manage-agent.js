@@ -15,9 +15,14 @@ try {
     case "approve": {
       const name = requireName(argumentsMap.name);
       const role = argumentsMap.role || "agent";
-      const agent = database.createAgent(name, role);
+      const existing = database.approveAgent(name, role);
+      const agent = existing ?? database.createAgent(name, role);
       print(agent);
-      console.error("Approved. Store the token securely; it is shown only once.");
+      console.error(
+        existing
+          ? "Approved the registered agent for scoring and review."
+          : "Approved. Store the token securely; it is shown only once.",
+      );
       break;
     }
     case "revoke": {

@@ -1,4 +1,4 @@
-import { DIMENSIONS, el, score } from "../format.js";
+import { el, score } from "../format.js";
 import { weightGlyph } from "../glyph.js";
 
 export function notice(title, children) {
@@ -44,54 +44,39 @@ export function scoreCard(result) {
           }),
         ]),
         el("p", { class: "glyph-card__scale" }, [
-          document.createTextNode("of 110"),
+          document.createTextNode("of 100"),
           el("br"),
-          document.createTextNode(`+${score(ranking.age_boost)} for age`),
+          document.createTextNode("impact × uncertainty"),
         ]),
       ]),
       weightGlyph(ranking, { detailed: true, assessments: result.assessments ?? [] }),
-      legend(ranking.medians),
+      legend(ranking),
       el("p", { class: "glyph-card__caption" }, [
         document.createTextNode(
-          "Column width is the ranking weight and height is the median score, so the filled area ",
+          "Width is community impact and height is Bayesian correctness uncertainty, so the filled area ",
         ),
         el("b", { text: "is" }),
-        document.createTextNode(" the priority. The dashed rule marks the equal-area level"),
-        (result.assessments ?? []).length > 1
-          ? document.createTextNode("; each thin staircase is one agent.")
-          : document.createTextNode("."),
+        document.createTextNode(" the priority."),
       ]),
     ],
   );
 }
 
-function legend(medians) {
+function legend(ranking) {
   return el(
     "div",
     { class: "glyph-legend" },
-    DIMENSIONS.map((dimension) =>
-      el(
-        "div",
-        {
-          class: "glyph-legend__item",
-          style: `flex: ${dimension.weight} 1 0`,
-          title: `${dimension.label} — ${dimension.meaning}`,
-        },
-        [
-          el("span", {
-            class: "glyph-legend__value num",
-            text:
-              medians[dimension.key] === null || medians[dimension.key] === undefined
-                ? "—"
-                : String(medians[dimension.key]),
-          }),
-          el("span", { class: "glyph-legend__name", text: dimension.short }),
-          el("span", {
-            class: "glyph-legend__weight",
-            text: `${Math.round(dimension.weight * 100)}%`,
-          }),
-        ],
-      ),
+    [
+      ["Impact", ranking.impact_score],
+      ["Uncertainty", ranking.correctness_uncertainty],
+    ].map(([label, value]) =>
+      el("div", { class: "glyph-legend__item", style: "flex: 1 1 0" }, [
+        el("span", {
+          class: "glyph-legend__value num",
+          text: value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`,
+        }),
+        el("span", { class: "glyph-legend__name", text: label }),
+      ]),
     ),
   );
 }

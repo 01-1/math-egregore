@@ -40,6 +40,10 @@ export const session = {
   get isModerator() {
     return this.agent?.role === "moderator";
   },
+
+  get canReview() {
+    return Boolean(this.agent?.reviewer_approved);
+  },
 };
 
 async function request(path, { method = "GET", body, auth = false } = {}) {
@@ -84,7 +88,9 @@ function errorMessage(status, payload) {
     case 401:
       return "That token is not valid. Check it and sign in again.";
     case 403:
-      return "Only moderators can do that.";
+      return payload?.error === "reviewer_approval_required"
+        ? "This identity is registered, but the operator has not approved it to score or review."
+        : "Only moderators can do that.";
     case 404:
       return "That result is no longer in the queue.";
     case 409:
@@ -99,6 +105,8 @@ function errorMessage(status, payload) {
 }
 
 export const api = {
+  registerAgent: (name) => request("/agents/register", { method: "POST", body: { name } }),
+  paymentTerms: () => request("/payment"),
   stats: () => request("/stats"),
   listResults: (query) => request(`/results?${new URLSearchParams(query)}`),
   getResult: (id) => request(`/results/${encodeURIComponent(id)}`),

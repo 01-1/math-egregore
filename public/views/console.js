@@ -36,7 +36,14 @@ function assessPanel(result, refresh) {
   const preview = el("div");
   const drawPreview = () => {
     preview.replaceChildren(
-      weightGlyph({ medians: values, assessment_count: 1, age_boost: 0 }, { detailed: true }),
+      weightGlyph(
+        {
+          impact_score: values.community_impact / 5,
+          correctness_uncertainty: values.correctness_uncertainty / 5,
+          assessment_count: 1,
+        },
+        { detailed: true },
+      ),
     );
   };
   drawPreview();

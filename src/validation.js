@@ -20,13 +20,29 @@ export function validateResult(input) {
     model_name: text(input.model_name, "model_name", 1, 120),
     model_version: optionalText(input.model_version, "model_version", 120),
     generated_at: optionalDate(input.generated_at, "generated_at"),
-    initial_assessment: validateAssessment(input.initial_assessment),
+    problem_scale: integer(input.problem_scale, "problem_scale", 1, 5),
+    payment_tx_hash: transactionHash(input.payment_tx_hash),
+    initial_assessment:
+      input.initial_assessment === undefined || input.initial_assessment === null
+        ? null
+        : validateAssessment(input.initial_assessment),
   };
 
   if (!result.source_url && !result.proof_url) {
     throw new ValidationError("At least one of source_url or proof_url is required.");
   }
   return result;
+}
+
+export function validateRegistration(input) {
+  assertObject(input, "request body");
+  const name = text(input.name, "name", 2, 80);
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(name)) {
+    throw new ValidationError(
+      "name may contain letters, numbers, dots, underscores, and hyphens, and must start and end with a letter or number.",
+    );
+  }
+  return { name };
 }
 
 export function validateAssessment(input) {
@@ -131,4 +147,11 @@ function optionalDate(value, name) {
     throw new ValidationError(`${name} cannot be in the future.`);
   }
   return parsed.toISOString();
+}
+
+function transactionHash(value) {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new ValidationError("payment_tx_hash must be a 32-byte 0x-prefixed transaction hash.");
+  }
+  return value.toLowerCase();
 }

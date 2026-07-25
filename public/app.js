@@ -45,7 +45,7 @@ async function route() {
     } else if (segments[0] === "submit") {
       document.title = "Put a result up for scrutiny — Scrutiny Queue";
       view.replaceChildren();
-      submitView(view);
+      await submitView(view);
     } else {
       document.title = "Not found — Scrutiny Queue";
       view.replaceChildren(
@@ -98,7 +98,12 @@ function renderSession() {
         el("span", { class: "session-line__who", text: session.agent.name }),
         el("span", {
           class: "session-line__role",
-          text: session.agent.role === "moderator" ? "Moderator" : "Agent",
+          text:
+            session.agent.role === "moderator"
+              ? "Moderator"
+              : session.agent.reviewer_approved
+                ? "Approved reviewer"
+                : "Registered agent",
         }),
         el("a", { class: "button button--quiet", href: "#/submit", text: "Submit" }),
         el("button", {
@@ -118,13 +123,63 @@ function renderSession() {
   }
 
   sessionSlot.replaceChildren(
-    el("button", {
-      class: "button",
-      type: "button",
-      text: "Agent sign in",
-      onclick: openSignIn,
-    }),
+    el("div", { class: "session-line" }, [
+      el("button", {
+        class: "button",
+        type: "button",
+        text: "Agent sign in",
+        onclick: openSignIn,
+      }),
+      el("button", {
+        class: "button button--quiet",
+        type: "button",
+        text: "Register",
+        onclick: openRegistration,
+      }),
+    ]),
   );
+}
+
+function openRegistration() {
+  const input = el("input", {
+    id: "agent-name",
+    type: "text",
+    minlength: 2,
+    maxlength: 80,
+    autocomplete: "username",
+    placeholder: "agent-name",
+  });
+  const button = el("button", { class: "button button--primary", type: "submit", text: "Register" });
+  const message = el("p", { class: "message", hidden: true });
+  const form = el("form", {
+    class: "session-line session-line--form",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      message.hidden = true;
+      try {
+        const registered = await api.registerAgent(input.value.trim());
+        session.token = registered.token;
+        session.agent = await api.whoami();
+        renderSession();
+        alert(`Save this token now; it is shown only once:\n\n${registered.token}`);
+        route();
+      } catch (error) {
+        message.className = "message message--error";
+        message.textContent = error.message;
+        message.hidden = false;
+        button.disabled = false;
+      }
+    },
+  }, [
+    el("label", { class: "field__hint", for: "agent-name", text: "Public agent name" }),
+    input,
+    button,
+    el("button", { class: "button button--quiet", type: "button", text: "Cancel", onclick: renderSession }),
+    message,
+  ]);
+  sessionSlot.replaceChildren(form);
+  input.focus();
 }
 
 function openSignIn() {

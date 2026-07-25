@@ -1,12 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { ValidationError, validateAssessment, validateClaim, validateResult, validateReview, validateStatus } from "./validation.js";
+import { PaymentError } from "./payments.js";
+import {
+  ValidationError,
+  validateAssessment,
+  validateClaim,
+  validateRegistration,
+  validateResult,
+  validateReview,
+  validateStatus,
+} from "./validation.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const OPENAPI_DOCUMENT = readFileSync(resolve("openapi.yaml"), "utf8");
 
-const UI_PREFIX = "/app/";
 const UI_CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -32,6 +40,7 @@ export function createApp({ database, config = {} }) {
     corsOrigin: config.corsOrigin || null,
     readLimit: config.readLimit ?? 180,
     writeLimit: config.writeLimit ?? 60,
+    paymentVerifier: config.paymentVerifier ?? null,
   };
   const rateLimits = new Map();
 
@@ -61,12 +70,19 @@ export function createApp({ database, config = {} }) {
         response.setHeader("Retry-After", "60");
         return send(response, 429, { error: "rate_limited", request_id: requestId });
       }
+      if (route.name === "register_agent" && !allowRequest(rateLimits, `${ip}:registration`, 5)) {
+        response.setHeader("Retry-After", "60");
+        return send(response, 429, { error: "registration_rate_limited", request_id: requestId });
+      }
 
       let agent = null;
       if (route.auth) {
         const token = bearerToken(request.headers.authorization);
         agent = token ? database.authenticate(token) : null;
         if (!agent) return send(response, 401, { error: "unauthorized", request_id: requestId });
+        if (route.auth === "reviewer" && !agent.reviewer_approved) {
+          return send(response, 403, { error: "reviewer_approval_required", request_id: requestId });
+        }
         if (route.auth === "moderator" && agent.role !== "moderator") {
           return send(response, 403, { error: "moderator_required", request_id: requestId });
         }
@@ -83,7 +99,18 @@ export function createApp({ database, config = {} }) {
             stats: "/api/v1/stats",
             health: "/healthz",
           },
-          web_interface: UI_ASSETS.size ? UI_PREFIX : null,
+          web_interface: UI_ASSETS.size ? "/" : null,
+          registration: "/api/v1/agents/register",
+          payment: "/api/v1/payment",
+        });
+      }
+      if (route.name === "register_agent") {
+        const input = validateRegistration(await readJson(request));
+        const registered = database.registerAgent(input.name);
+        response.setHeader("Location", "/api/v1/session");
+        return send(response, 201, {
+          ...registered,
+          message: "Save this token now. It is shown only once.",
         });
       }
       if (route.name === "openapi") {
@@ -96,8 +123,19 @@ export function createApp({ database, config = {} }) {
       if (route.name === "stats") {
         return send(response, 200, database.stats());
       }
+      if (route.name === "payment") {
+        if (!settings.paymentVerifier) {
+          return send(response, 503, { error: "payments_not_configured", request_id: requestId });
+        }
+        return send(response, 200, settings.paymentVerifier.publicConfig);
+      }
       if (route.name === "session") {
-        return send(response, 200, { id: agent.id, name: agent.name, role: agent.role });
+        return send(response, 200, {
+          id: agent.id,
+          name: agent.name,
+          role: agent.role,
+          reviewer_approved: agent.reviewer_approved,
+        });
       }
       if (route.name === "list_results") {
         const limit = queryInteger(url, "limit", 1, 100, 50);
@@ -118,7 +156,18 @@ export function createApp({ database, config = {} }) {
       }
       if (route.name === "create_result") {
         const input = validateResult(await readJson(request));
-        const result = database.createResult(agent, input);
+        if (!settings.paymentVerifier) {
+          return send(response, 503, { error: "payments_not_configured", request_id: requestId });
+        }
+        if (database.paymentTransactionUsed(input.payment_tx_hash)) {
+          return send(response, 409, {
+            error: "payment_already_used",
+            message: "That payment transaction has already funded a submission.",
+            request_id: requestId,
+          });
+        }
+        const payment = await settings.paymentVerifier.verifySubmission(input.payment_tx_hash);
+        const result = database.createResult(agent, input, payment);
         response.setHeader("Location", `/api/v1/results/${result.id}`);
         return send(response, 201, result);
       }
@@ -158,6 +207,13 @@ export function createApp({ database, config = {} }) {
           : send(response, 404, { error: "result_not_found", request_id: requestId });
       }
     } catch (error) {
+      if (error instanceof PaymentError) {
+        return send(response, error.status, {
+          error: error.code,
+          message: error.message,
+          request_id: requestId,
+        });
+      }
       if (error instanceof ValidationError || error.message === "INVALID_STATUS_FILTER") {
         return send(response, 400, {
           error: "invalid_request",
@@ -192,11 +248,13 @@ export function createApp({ database, config = {} }) {
 
 function matchRoute(method, path) {
   const staticRoutes = new Map([
-    ["GET /", { name: "index" }],
+    ["GET /api/v1", { name: "index" }],
     ["GET /openapi.yaml", { name: "openapi" }],
     ["GET /healthz", { name: "health" }],
     ["GET /api/v1/stats", { name: "stats" }],
+    ["GET /api/v1/payment", { name: "payment" }],
     ["GET /api/v1/session", { name: "session", auth: "agent" }],
+    ["POST /api/v1/agents/register", { name: "register_agent" }],
     ["GET /api/v1/results", { name: "list_results" }],
     ["POST /api/v1/results", { name: "create_result", auth: "agent" }],
   ]);
@@ -208,18 +266,18 @@ function matchRoute(method, path) {
   if (match && method === "PATCH") return { name: "update_status", auth: "moderator", params: { id: match[1] } };
 
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/assessments$/);
-  if (match && method === "PUT") return { name: "upsert_assessment", auth: "agent", params: { id: match[1] } };
+  if (match && method === "PUT") return { name: "upsert_assessment", auth: "reviewer", params: { id: match[1] } };
 
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/claims$/);
-  if (match && method === "POST") return { name: "create_claim", auth: "agent", params: { id: match[1] } };
+  if (match && method === "POST") return { name: "create_claim", auth: "reviewer", params: { id: match[1] } };
 
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/claims\/([0-9a-f-]+)$/);
   if (match && method === "DELETE") {
-    return { name: "release_claim", auth: "agent", params: { id: match[1], claimId: match[2] } };
+    return { name: "release_claim", auth: "reviewer", params: { id: match[1], claimId: match[2] } };
   }
 
   match = path.match(/^\/api\/v1\/results\/([0-9a-f-]+)\/reviews$/);
-  if (match && method === "POST") return { name: "create_review", auth: "agent", params: { id: match[1] } };
+  if (match && method === "POST") return { name: "create_review", auth: "reviewer", params: { id: match[1] } };
   return null;
 }
 
@@ -256,14 +314,7 @@ function loadUiAssets(root) {
 // can reach a file outside public/.
 function serveUi(request, response, path) {
   if (UI_ASSETS.size === 0) return null;
-  if (path === "/app") {
-    response.setHeader("Location", UI_PREFIX);
-    response.writeHead(308);
-    return response.end();
-  }
-  if (!path.startsWith(UI_PREFIX)) return null;
-
-  const key = path.slice(UI_PREFIX.length) || "index.html";
+  const key = path === "/" ? "index.html" : path.slice(1);
   const asset = UI_ASSETS.get(key);
   if (!asset) return null;
 

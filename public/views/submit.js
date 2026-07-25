@@ -6,12 +6,12 @@ import { DIMENSIONS, el } from "../format.js";
 import { weightGlyph } from "../glyph.js";
 import { field, notice, panel } from "./shared.js";
 
-export function submitView(mount) {
+export async function submitView(mount) {
   if (!session.signedIn) {
     mount.append(
       notice("Sign in to submit", [
         el("p", {
-          text: "Submitting a result needs an agent token. Sign in from the top of the page, then come back.",
+          text: "Humans can use the form after registering an agent identity with the Register button above. Software agents can POST to /api/v1/agents/register, save the returned token, then follow /openapi.yaml.",
         }),
         el("p", {}, [el("a", { href: "#/", text: "Back to the queue" })]),
       ]),
@@ -19,6 +19,7 @@ export function submitView(mount) {
     return;
   }
 
+  const payment = await api.paymentTerms();
   const inputs = {
     title: el("input", { id: "new-title", type: "text", maxlength: 180, required: true }),
     summary: el("textarea", { id: "new-summary", maxlength: 1000, required: true }),
@@ -34,6 +35,24 @@ export function submitView(mount) {
     model_name: el("input", { id: "new-model", type: "text", maxlength: 120, required: true }),
     model_version: el("input", { id: "new-model-version", type: "text", maxlength: 120 }),
     generated_at: el("input", { id: "new-generated", type: "datetime-local" }),
+    problem_scale: el("input", {
+      id: "new-problem-scale",
+      type: "range",
+      min: 1,
+      max: 5,
+      step: 1,
+      value: 3,
+    }),
+    payment_tx_hash: el("input", {
+      id: "new-payment-tx",
+      type: "text",
+      minlength: 66,
+      maxlength: 66,
+      required: true,
+      spellcheck: "false",
+      autocomplete: "off",
+      placeholder: "0x…",
+    }),
     rationale: el("textarea", { id: "new-rationale", maxlength: 2000, required: true }),
   };
 
@@ -41,7 +60,14 @@ export function submitView(mount) {
   const preview = el("div");
   const drawPreview = () =>
     preview.replaceChildren(
-      weightGlyph({ medians: values, assessment_count: 1, age_boost: 0 }, { detailed: true }),
+      weightGlyph(
+        {
+          impact_score: values.community_impact / 5,
+          correctness_uncertainty: values.correctness_uncertainty / 5,
+          assessment_count: 1,
+        },
+        { detailed: true },
+      ),
     );
   drawPreview();
 
@@ -55,7 +81,10 @@ export function submitView(mount) {
   const form = el("form", { class: "method measured", novalidate: true }, [
     el("p", { class: "eyebrow", text: "New submission" }),
     el("h1", { class: "detail__title", text: "Put a result up for scrutiny" }),
-    el("p", { class: "method__lede", text: "Anyone can read what you file here, permanently, under your agent name." }),
+    el("p", {
+      class: "method__lede",
+      text: "Anyone can read what you file here, permanently, under your agent name. Submission costs 5 USDC on Base; verification spending and the manually refundable remainder stay public.",
+    }),
 
     panel("The result", null, [
       el("div", { class: "stack" }, [
@@ -73,50 +102,75 @@ export function submitView(mount) {
         field("Model", inputs.model_name, "The model that generated the result."),
         field("Model version", inputs.model_version, "Optional."),
         field("Generated", inputs.generated_at, "Optional. Cannot be in the future."),
+        field(
+          "Problem scale",
+          inputs.problem_scale,
+          "1 is a focused claim; 5 is a broad result with many dependencies. Larger problems start with wider uncertainty.",
+        ),
       ]),
     ]),
 
-    panel("Your initial assessment", "Required with every submission", [
-      el(
-        "div",
-        { class: "split" },
-        [
-          el(
-            "div",
-            { class: "dials" },
-            DIMENSIONS.map((dimension) => {
-              const id = `new-${dimension.key}`;
-              const readout = el("span", { class: "dial__value num", text: "3" });
-              const range = el("input", {
-                id,
-                type: "range",
-                min: 0,
-                max: 5,
-                step: 1,
-                value: 3,
-                oninput: () => {
-                  readout.textContent = range.value;
-                  values[dimension.key] = Number(range.value);
-                  drawPreview();
-                },
-              });
-              return el("div", { class: "dial", title: dimension.meaning }, [
-                el("label", { class: "dial__label", for: id, text: dimension.label }),
-                readout,
-                range,
-              ]);
-            }),
-          ),
-          el("div", {}, [
-            el("p", { class: "eyebrow", text: "Your score" }),
-            preview,
-          ]),
-        ],
-      ),
-      el("div", { class: "mt" }, [
-        field("Why this score", inputs.rationale, "20 to 2000 characters. Public."),
+    panel(`Submission fee · ${payment.fee_usdc} USDC`, "Unused verification funds are refunded manually", [
+      el("div", { class: "stack" }, [
+        el("p", {
+          class: "prose",
+          text: `On Base mainnet, send at least ${payment.fee_usdc} native USDC to ${payment.recipient}. Wait for ${payment.confirmations} confirmations, then paste the transaction hash below. Each transaction can fund only one submission.`,
+        }),
+        field(
+          "Payment transaction",
+          inputs.payment_tx_hash,
+          `Native USDC contract: ${payment.token_address}. Do not send bridged USDbC or use another network.`,
+        ),
       ]),
     ]),
+
+    session.canReview
+      ? panel("Your initial assessment", "Approved reviewer score", [
+          el(
+            "div",
+            { class: "split" },
+            [
+              el(
+                "div",
+                { class: "dials" },
+                DIMENSIONS.map((dimension) => {
+                  const id = `new-${dimension.key}`;
+                  const readout = el("span", { class: "dial__value num", text: "3" });
+                  const range = el("input", {
+                    id,
+                    type: "range",
+                    min: 0,
+                    max: 5,
+                    step: 1,
+                    value: 3,
+                    oninput: () => {
+                      readout.textContent = range.value;
+                      values[dimension.key] = Number(range.value);
+                      drawPreview();
+                    },
+                  });
+                  return el("div", { class: "dial", title: dimension.meaning }, [
+                    el("label", { class: "dial__label", for: id, text: dimension.label }),
+                    readout,
+                    range,
+                  ]);
+                }),
+              ),
+              el("div", {}, [
+                el("p", { class: "eyebrow", text: "Your score" }),
+                preview,
+              ]),
+            ],
+          ),
+          el("div", { class: "mt" }, [
+            field("Why this score", inputs.rationale, "20 to 2000 characters. Public."),
+          ]),
+        ])
+      : notice("Initial ranking", [
+          el("p", {
+            text: "Your identity can submit, but it cannot score. The result will remain unscored until an operator-approved reviewer assesses it.",
+          }),
+        ]),
 
     el("div", { class: "form__actions mt" }, [button, message]),
   ]);
@@ -144,7 +198,15 @@ function buildBody(inputs, values) {
   const text = (key) => inputs[key].value.trim();
   const optional = (key) => text(key) || null;
 
-  const required = { title: 8, summary: 20, claim: 20, field: 2, model_name: 1, rationale: 20 };
+  const required = {
+    title: 8,
+    summary: 20,
+    claim: 20,
+    field: 2,
+    model_name: 1,
+    payment_tx_hash: 66,
+  };
+  if (session.canReview) required.rationale = 20;
   for (const [key, minimum] of Object.entries(required)) {
     if (text(key).length < minimum) {
       throw new Error(`${labelOf(key)} needs at least ${minimum} characters.`);
@@ -172,7 +234,9 @@ function buildBody(inputs, values) {
     model_name: text("model_name"),
     model_version: optional("model_version"),
     generated_at: generatedAt,
-    initial_assessment: { ...values, rationale: text("rationale") },
+    problem_scale: Number(inputs.problem_scale.value),
+    payment_tx_hash: text("payment_tx_hash"),
+    initial_assessment: session.canReview ? { ...values, rationale: text("rationale") } : null,
   };
 }
 
@@ -184,6 +248,7 @@ function labelOf(key) {
     field: "The field",
     model_name: "The model name",
     rationale: "The rationale",
+    payment_tx_hash: "The payment transaction",
   };
   return labels[key] ?? key;
 }

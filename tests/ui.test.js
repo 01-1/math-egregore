@@ -26,7 +26,7 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const app = await fixture();
   t.after(() => app.close());
 
-  const page = await fetch(`${app.baseUrl}/app/`);
+  const page = await fetch(`${app.baseUrl}/`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type"), /^text\/html/);
   const policy = page.headers.get("content-security-policy");
@@ -38,24 +38,23 @@ test("the web interface is served with a script-restricting policy", async (t) =
   assert.match(body, /<script type="module" src="app\.js">/);
   assert.equal(/ on[a-z]+=/i.test(body), false, "no inline event handlers");
 
-  const styles = await fetch(`${app.baseUrl}/app/styles.css`);
+  const styles = await fetch(`${app.baseUrl}/styles.css`);
   assert.equal(styles.status, 200);
   assert.match(styles.headers.get("content-type"), /^text\/css/);
 
-  const module = await fetch(`${app.baseUrl}/app/views/queue.js`);
+  const module = await fetch(`${app.baseUrl}/views/queue.js`);
   assert.equal(module.status, 200);
   assert.match(module.headers.get("content-type"), /^text\/javascript/);
 
   // Names carry no content hash, so a stale copy must never be reused blindly.
   assert.equal(module.headers.get("cache-control"), "no-cache");
-  const revalidated = await fetch(`${app.baseUrl}/app/views/queue.js`, {
+  const revalidated = await fetch(`${app.baseUrl}/views/queue.js`, {
     headers: { "if-none-match": module.headers.get("etag") },
   });
   assert.equal(revalidated.status, 304);
 
-  const redirect = await fetch(`${app.baseUrl}/app`, { redirect: "manual" });
-  assert.equal(redirect.status, 308);
-  assert.equal(redirect.headers.get("location"), "/app/");
+  const oldPath = await fetch(`${app.baseUrl}/app/`);
+  assert.equal(oldPath.status, 404);
 });
 
 test("the asset route serves nothing outside public/", async (t) => {
@@ -63,19 +62,19 @@ test("the asset route serves nothing outside public/", async (t) => {
   t.after(() => app.close());
 
   for (const path of [
-    "/app/../src/app.js",
-    "/app/%2e%2e/src/app.js",
-    "/app/views/../../src/database.js",
-    "/app//etc/passwd",
-    "/app/nothing-here.js",
-    "/app/../../package.json",
+    "/src/app.js",
+    "/%2e%2e/src/app.js",
+    "/views/../../src/database.js",
+    "//etc/passwd",
+    "/nothing-here.js",
+    "/../../package.json",
   ]) {
     const response = await fetch(`${app.baseUrl}${path}`);
     assert.equal(response.status, 404, `${path} must not be served`);
   }
 
-  const index = await fetch(`${app.baseUrl}/`);
-  assert.equal((await index.json()).web_interface, "/app/");
+  const index = await fetch(`${app.baseUrl}/api/v1`);
+  assert.equal((await index.json()).web_interface, "/");
 });
 
 test("an agent can identify itself from its token", async (t) => {
@@ -98,5 +97,6 @@ test("an agent can identify itself from its token", async (t) => {
     id: app.agent.id,
     name: "ui-agent",
     role: "agent",
+    reviewer_approved: true,
   });
 });

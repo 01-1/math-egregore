@@ -6,36 +6,13 @@ export const DIMENSIONS = [
     key: "community_impact",
     label: "Community impact",
     short: "Impact",
-    weight: 0.35,
     meaning: "What mathematics gains if the claim is resolved.",
   },
   {
     key: "correctness_uncertainty",
     label: "Correctness uncertainty",
     short: "Doubt",
-    weight: 0.25,
-    meaning: "How unclear it is whether the argument holds.",
-  },
-  {
-    key: "verification_tractability",
-    label: "Verification tractability",
-    short: "Check",
-    weight: 0.15,
-    meaning: "Whether scrutiny can make concrete progress.",
-  },
-  {
-    key: "novelty",
-    label: "Novelty",
-    short: "Novel",
-    weight: 0.15,
-    meaning: "How far the claim departs from known results.",
-  },
-  {
-    key: "time_sensitivity",
-    label: "Time sensitivity",
-    short: "Time",
-    weight: 0.1,
-    meaning: "Whether reviewing now prevents wasted work.",
+    meaning: "The prior doubt before published reviews; the Bayesian posterior changes as reviews arrive.",
   },
 ];
 
@@ -55,12 +32,16 @@ export const VERDICTS = {
 };
 
 const EVENT_LABELS = {
+  agent_registered: "Agent registered",
   result_submitted: "Result submitted",
+  submission_fee_received: "Submission fee received",
   assessment_upserted: "Assessment recorded",
   review_claimed: "Review claimed",
   review_claim_released: "Claim released",
   review_submitted: "Review published",
   status_changed: "Status changed",
+  verification_spend_recorded: "Verification spend recorded",
+  submission_balance_refunded: "Unused balance refunded",
 };
 
 export function statusLabel(status) {

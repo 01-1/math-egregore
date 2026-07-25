@@ -8,40 +8,45 @@ test("median is robust to a single extreme assessment", () => {
   assert.equal(median([]), null);
 });
 
-test("priority is the documented weighted score with a capped age boost", () => {
-  const assessment = {
-    community_impact: 5,
-    correctness_uncertainty: 4,
-    verification_tractability: 3,
-    novelty: 2,
-    time_sensitivity: 1,
-  };
+test("priority is exactly normalized impact times Bayesian uncertainty", () => {
   const ranking = calculatePriority(
-    [assessment],
-    "2026-01-01T00:00:00.000Z",
-    new Date("2026-01-05T00:00:00.000Z"),
+    [{ community_impact: 4, correctness_uncertainty: 3 }],
+    [],
+    3,
   );
 
-  assert.equal(ranking.priority_score, 73);
-  assert.equal(ranking.age_boost, 1);
-  assert.equal(ranking.assessment_count, 1);
-  assert.equal(ranking.score_confidence, 0.52);
-  assert.deepEqual(ranking.medians, assessment);
+  assert.equal(
+    ranking.priority_score,
+    Math.round(ranking.impact_score * ranking.correctness_uncertainty * 100 * 10_000) / 10_000,
+  );
+  assert.equal(ranking.impact_score, 0.8);
+  assert.equal(ranking.posterior_probability_correct, 0.5);
+  assert.deepEqual(ranking.medians, {
+    community_impact: 4,
+    correctness_uncertainty: 3,
+  });
 });
 
-test("age boost cannot dominate assessment quality", () => {
-  const low = {
-    community_impact: 0,
-    correctness_uncertainty: 0,
-    verification_tractability: 0,
-    novelty: 0,
-    time_sensitivity: 0,
-  };
-  const ranking = calculatePriority(
-    [low],
-    "2020-01-01T00:00:00.000Z",
-    new Date("2026-01-01T00:00:00.000Z"),
+test("larger problems begin with wider correctness uncertainty", () => {
+  const assessment = { community_impact: 5, correctness_uncertainty: 2 };
+  const focused = calculatePriority([assessment], [], 1);
+  const broad = calculatePriority([assessment], [], 5);
+
+  assert.ok(broad.correctness_uncertainty > focused.correctness_uncertainty);
+  assert.ok(broad.priority_score > focused.priority_score);
+});
+
+test("reviews update the posterior and reduce unresolved priority", () => {
+  const assessment = { community_impact: 5, correctness_uncertainty: 5 };
+  const prior = calculatePriority([assessment], [], 5);
+  const reviewed = calculatePriority(
+    [assessment],
+    [{ verdict: "verified", confidence: 5 }],
+    5,
   );
-  assert.equal(ranking.priority_score, 10);
-  assert.equal(ranking.age_boost, 10);
+
+  assert.ok(reviewed.posterior_probability_correct > 0.5);
+  assert.ok(reviewed.correctness_uncertainty < prior.correctness_uncertainty);
+  assert.ok(reviewed.priority_score < prior.priority_score);
+  assert.equal(reviewed.review_count, 1);
 });
