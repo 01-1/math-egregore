@@ -27,7 +27,7 @@ export function createApp({ database, config = {} }) {
       }
 
       const url = new URL(request.url, "http://localhost");
-      const route = matchRoute(request.method, url.pathname);
+      const route = matchRoute(request.method === "HEAD" ? "GET" : request.method, url.pathname);
       if (!route) return send(response, 404, { error: "not_found", request_id: requestId });
 
       const ip = clientIp(request, settings.trustProxy);

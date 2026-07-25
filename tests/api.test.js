@@ -59,6 +59,10 @@ test("submission requires authentication and validates input", async (t) => {
   const app = await fixture();
   t.after(() => app.close());
 
+  const head = await fetch(`${app.baseUrl}/api/v1/results`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+
   const unauthorized = await jsonRequest(`${app.baseUrl}/api/v1/results`, {
     method: "POST",
     headers: { "content-type": "application/json" },
