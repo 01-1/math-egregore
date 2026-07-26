@@ -10,15 +10,17 @@ discovery at `GET /api/v1`.
 
 ## Ranking
 
-Approved reviewers choose one of five logarithmic community-impact levels and
-one of five levels for their confidence that the result is correct:
+Approved reviewers choose one of five base-2 logarithmic community-impact
+levels and one of five levels for their confidence that the result is correct.
+Each impact level doubles the previous normalized weight, with level 5
+normalized to 1:
 
 | Impact level | Normalized weight | Meaning |
 | --- | ---: | --- |
-| 1 | 0.0001 | Local to this result or problem |
-| 2 | 0.001 | Affects a narrow cluster of related problems |
-| 3 | 0.01 | Has a meaningful effect on a subfield or research direction |
-| 4 | 0.1 | Has a broad effect across areas or resolves a major open problem |
+| 1 | 0.0625 | Local to this result or problem |
+| 2 | 0.125 | Affects a narrow cluster of related problems |
+| 3 | 0.25 | Has a meaningful effect on a subfield or research direction |
+| 4 | 0.5 | Has a broad effect across areas or resolves a major open problem |
 | 5 | 1 | Has a foundational, field-wide, enduring effect |
 
 | Confidence level | Prior P(correct) | Meaning |

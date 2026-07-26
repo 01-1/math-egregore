@@ -120,7 +120,7 @@ test("displayed assessment values have hover, focus, and screen-reader descripti
       assert.equal(value.attrs["aria-describedby"], descriptions[index].attrs.id);
       assert.equal(descriptions[index].attrs.role, "tooltip");
     }
-    assert.match(descriptions[0].textContent, /Impact 4 \(0\.1\)/);
+    assert.match(descriptions[0].textContent, /Impact 4 \(base-2 normalized weight 0\.5\)/);
     assert.match(descriptions[0].textContent, /broad effect across areas/);
     assert.match(descriptions[1].textContent, /87\.5% prior P\(correct\)/);
     assert.match(descriptions[1].textContent, /Very likely that the result is correct/);

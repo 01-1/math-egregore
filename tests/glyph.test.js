@@ -37,14 +37,14 @@ test("a saved ranking keeps its server-calculated Bayesian priority", () => {
   );
 });
 
-test("logarithmic low-impact priorities remain distinguishable from zero", () => {
+test("base-2 low-impact priorities remain distinguishable from zero", () => {
   assert.equal(
     describeRanking({
-      priority_score: 0.005,
-      impact_score: 0.0001,
+      priority_score: 3.125,
+      impact_score: 0.0625,
       posterior_probability_correct: 0.5,
       assessment_count: 1,
     }),
-    "Priority 0.0050 of 100: impact 0.01 percent times Bayesian P(correct) 50.0 percent.",
+    "Priority 3.1 of 100: impact 6.25 percent times Bayesian P(correct) 50.0 percent.",
   );
 });

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { percent, score } from "../public/format.js";
 import {
   CONFIDENCE_LEVELS,
@@ -10,12 +11,12 @@ import {
   impactWeight,
 } from "../public/scoring.js";
 
-test("all five logarithmic impact levels and descriptions are exact", () => {
+test("all five base-2 logarithmic impact levels and descriptions are exact", () => {
   const expected = [
-    [1, 0.0001, "Local to this result or problem."],
-    [2, 0.001, "Affects a narrow cluster of related problems."],
-    [3, 0.01, "Has a meaningful effect on a subfield or research direction."],
-    [4, 0.1, "Has a broad effect across areas or resolves a major open problem."],
+    [1, 0.0625, "Local to this result or problem."],
+    [2, 0.125, "Affects a narrow cluster of related problems."],
+    [3, 0.25, "Has a meaningful effect on a subfield or research direction."],
+    [4, 0.5, "Has a broad effect across areas or resolves a major open problem."],
     [5, 1, "Has a foundational, field-wide, enduring effect."],
   ];
 
@@ -23,8 +24,32 @@ test("all five logarithmic impact levels and descriptions are exact", () => {
   for (const [level, weight, description] of expected) {
     assert.equal(impactWeight(level), weight);
     assert.equal(IMPACT_LEVELS[level].description, description);
+    assert.match(impactDescription(level), /base-2 normalized weight/);
+    assert.match(impactDescription(level), new RegExp(String(weight).replace(".", "\\.")));
     assert.match(impactDescription(level), new RegExp(description.replace(/[.]/g, "\\.")));
   }
+});
+
+test("README and OpenAPI publish the exact base-2 impact mapping", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const openapi = readFileSync(new URL("../openapi.yaml", import.meta.url), "utf8");
+  const expected = [
+    [1, "0.0625"],
+    [2, "0.125"],
+    [3, "0.25"],
+    [4, "0.5"],
+    [5, "1"],
+  ];
+
+  assert.match(readme, /base-2 logarithmic community-impact/);
+  assert.match(readme, /Each impact level doubles/);
+  for (const [level, weight] of expected) {
+    assert.match(readme, new RegExp(`\\| ${level} \\| ${weight.replace(".", "\\.")} \\|`));
+  }
+  assert.match(
+    openapi,
+    /Base-2 logarithmic level; each level doubles: 1=0\.0625, 2=0\.125, 3=0\.25, 4=0\.5, 5=1/,
+  );
 });
 
 test("all five confidence levels map to exact P(correct) values and descriptions", () => {
@@ -44,9 +69,9 @@ test("all five confidence levels map to exact P(correct) values and descriptions
   }
 });
 
-test("UI formatting preserves fractional probabilities and tiny logarithmic priorities", () => {
+test("UI formatting preserves fractional probabilities and base-2 impact", () => {
   assert.equal(percent(0.125), "12.5%");
   assert.equal(percent(0.875), "87.5%");
-  assert.equal(percent(0.0001), "0.01%");
-  assert.equal(score(0.005), "0.0050");
+  assert.equal(percent(0.0625), "6.25%");
+  assert.equal(score(0.78125), "0.78");
 });

@@ -277,7 +277,7 @@ export function assessmentsSection(result) {
                   role: "tooltip",
                   text:
                     isLegacy
-                      ? "This pre-migration assessment was preserved, but neither old score is converted to the current logarithmic impact or P(correct) scales."
+                      ? "This pre-migration assessment was preserved, but neither old score is converted to the current base-2 logarithmic impact or P(correct) scales."
                       : dimension.describe(value),
                 }),
               ]);

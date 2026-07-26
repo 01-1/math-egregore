@@ -518,7 +518,7 @@ test("a legacy update cannot hybridize or overwrite a current assessment", async
     })),
   });
   assert.equal(current.response.status, 200);
-  assert.equal(current.body.ranking.priority_score, 7.5);
+  assert.equal(current.body.ranking.priority_score, 37.5);
 
   const legacy = await jsonRequest(endpoint, {
     method: "PUT",
@@ -541,9 +541,9 @@ test("a legacy update cannot hybridize or overwrite a current assessment", async
     legacy.body.assessments[0].rationale,
     "This current assessment must survive a later request from an old client.",
   );
-  assert.equal(legacy.body.ranking.impact_score, 0.1);
+  assert.equal(legacy.body.ranking.impact_score, 0.5);
   assert.equal(legacy.body.ranking.posterior_probability_correct, 0.75);
-  assert.equal(legacy.body.ranking.priority_score, 7.5);
+  assert.equal(legacy.body.ranking.priority_score, 37.5);
 });
 
 test("published reviews move API P(correct) and priority in the verdict direction", async (t) => {

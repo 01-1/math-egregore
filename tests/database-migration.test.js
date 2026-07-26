@@ -179,7 +179,7 @@ test("pre-change SQLite data migrates without semantic reinterpretation", () => 
       },
     );
     assert.equal(updated.ranking.posterior_probability_correct, 0.75);
-    assert.equal(updated.ranking.priority_score, 7.5);
+    assert.equal(updated.ranking.priority_score, 37.5);
 
     const legacyUpdate = database.upsertAssessment(
       "result-id",
@@ -192,9 +192,9 @@ test("pre-change SQLite data migrates without semantic reinterpretation", () => 
         rationale: "An old client must not overwrite any part of the current assessment.",
       },
     );
-    assert.equal(legacyUpdate.ranking.impact_score, 0.1);
+    assert.equal(legacyUpdate.ranking.impact_score, 0.5);
     assert.equal(legacyUpdate.ranking.posterior_probability_correct, 0.75);
-    assert.equal(legacyUpdate.ranking.priority_score, 7.5);
+    assert.equal(legacyUpdate.ranking.priority_score, 37.5);
 
     const stored = database.db
       .prepare(`

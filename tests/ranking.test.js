@@ -40,9 +40,9 @@ test("malformed migrated assessments cannot take ranking reads down", () => {
   ]);
 
   assert.equal(ranking.assessment_count, 1);
-  assert.equal(ranking.impact_score, 0.1);
+  assert.equal(ranking.impact_score, 0.5);
   assert.equal(ranking.posterior_probability_correct, 0.75);
-  assert.equal(ranking.priority_score, 7.5);
+  assert.equal(ranking.priority_score, 37.5);
 });
 
 test("discrete levels map to logarithmic impact and a fixed-concentration prior", () => {
@@ -51,14 +51,14 @@ test("discrete levels map to logarithmic impact and a fixed-concentration prior"
   ]);
 
   assert.equal(PRIOR_CONCENTRATION, 4);
-  assert.equal(ranking.impact_score, 0.1);
+  assert.equal(ranking.impact_score, 0.5);
   assert.equal(ranking.posterior_probability_correct, 0.75);
   assert.deepEqual(ranking.posterior, { alpha: 3, beta: 1 });
   assert.deepEqual(ranking.medians, {
     community_impact: 4,
     confidence_correct: 4,
   });
-  assert.equal(ranking.priority_score, 7.5);
+  assert.equal(ranking.priority_score, 37.5);
 });
 
 test("fractional confidence endpoints retain exact values without rounding drift", () => {
@@ -71,8 +71,8 @@ test("fractional confidence endpoints retain exact values without rounding drift
 
   assert.equal(low.posterior_probability_correct, 0.125);
   assert.equal(high.posterior_probability_correct, 0.875);
-  assert.equal(low.priority_score, 0.0013);
-  assert.equal(high.priority_score, 0.0088);
+  assert.equal(low.priority_score, 0.7813);
+  assert.equal(high.priority_score, 5.4688);
 });
 
 test("multiple assessments aggregate mapped values before taking the median", () => {
@@ -85,10 +85,10 @@ test("multiple assessments aggregate mapped values before taking the median", ()
     community_impact: 3,
     confidence_correct: 3.5,
   });
-  assert.equal(ranking.impact_score, 0.0505);
+  assert.equal(ranking.impact_score, 0.3125);
   assert.equal(ranking.posterior_probability_correct, 0.5625);
   assert.deepEqual(ranking.posterior, { alpha: 2.25, beta: 1.75 });
-  assert.equal(ranking.priority_score, 2.8406);
+  assert.equal(ranking.priority_score, 17.5781);
 });
 
 test("adjacent low impact levels retain their exact mapped median", () => {
@@ -97,9 +97,9 @@ test("adjacent low impact levels retain their exact mapped median", () => {
     { community_impact: 2, confidence_correct: 3 },
   ]);
 
-  assert.equal(ranking.impact_score, 0.00055);
+  assert.equal(ranking.impact_score, 0.09375);
   assert.equal(ranking.posterior_probability_correct, 0.5);
-  assert.equal(ranking.priority_score, 0.0275);
+  assert.equal(ranking.priority_score, 4.6875);
 });
 
 test("priority multiplies raw mapped impact and a non-terminating posterior", () => {
@@ -109,8 +109,8 @@ test("priority multiplies raw mapped impact and a non-terminating posterior", ()
   );
 
   assert.equal(ranking.posterior_probability_correct, 0.77777778);
-  assert.equal(ranking.priority_score, 0.0778);
-  assert.equal(ranking.priority_score, Math.round((0.001 * (3.5 / 4.5) * 100) * 10_000) / 10_000);
+  assert.equal(ranking.priority_score, 9.7222);
+  assert.equal(ranking.priority_score, Math.round((0.125 * (3.5 / 4.5) * 100) * 10_000) / 10_000);
 });
 
 test("supporting evidence raises P(correct) and priority; refutation lowers both", () => {

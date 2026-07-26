@@ -107,6 +107,8 @@ test("the web interface is served with a script-restricting policy", async (t) =
   const methodModule = await fetch(`${app.baseUrl}/views/method.js`);
   const methodBody = await methodModule.text();
   assert.match(methodBody, /fixed concentration 4/);
+  assert.match(methodBody, /base-2 logarithmic impact levels/);
+  assert.match(methodBody, /Each impact level doubles/);
   assert.match(methodBody, /Supporting evidence therefore raises P\(correct\) and priority/);
   assert.equal(/uncertainty|problem scale|prior doubt/i.test(methodBody), false);
 

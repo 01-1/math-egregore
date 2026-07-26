@@ -417,7 +417,7 @@ export class QueueDatabase {
               ...assessment,
               // The pre-migration impact scale had different semantics. Keep
               // its stored value intact, but never expose it as a current
-              // logarithmic impact level.
+              // base-2 logarithmic impact level.
               community_impact: null,
             }
           : assessment,

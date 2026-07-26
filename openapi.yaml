@@ -498,7 +498,7 @@ components:
           type: integer
           minimum: 1
           maximum: 5
-          description: "Logarithmic level: 1=0.0001, 2=0.001, 3=0.01, 4=0.1, 5=1"
+          description: "Base-2 logarithmic level; each level doubles: 1=0.0625, 2=0.125, 3=0.25, 4=0.5, 5=1"
         confidence_correct:
           type: integer
           minimum: 1
@@ -577,7 +577,7 @@ components:
           type: [number, "null"]
           minimum: 0
           maximum: 1
-          description: Median of mapped logarithmic impact weights
+          description: Median of mapped base-2 logarithmic impact weights
         posterior_probability_correct:
           type: [number, "null"]
           minimum: 0

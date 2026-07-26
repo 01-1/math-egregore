@@ -26,10 +26,10 @@ export function methodView(mount) {
       panel("Bayesian P(correct)", null, [
         el("p", {
           class: "prose",
-          text: "Approved independent reviewers choose one of five logarithmic impact levels and one of five confidence levels. Each discrete value is mapped before aggregation. The service takes the median of the mapped impact weights and mapped probabilities; with an even number of assessments it averages the two middle mapped values.",
+          text: "Approved independent reviewers choose one of five base-2 logarithmic impact levels and one of five confidence levels. Each impact level doubles the previous normalized weight, from 0.0625 at level 1 to 1 at level 5. Each discrete value is mapped before aggregation. The service takes the median of the mapped impact weights and mapped probabilities; with an even number of assessments it averages the two middle mapped values.",
         }),
         mappingTable(
-          "Logarithmic community impact",
+          "Base-2 logarithmic community impact",
           ["Level", "Normalized weight", "Meaning"],
           Object.entries(IMPACT_LEVELS).map(([level, entry]) => [
             level,

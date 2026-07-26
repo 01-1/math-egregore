@@ -1,18 +1,18 @@
 export const IMPACT_LEVELS = {
   1: {
-    weight: 0.0001,
+    weight: 0.0625,
     description: "Local to this result or problem.",
   },
   2: {
-    weight: 0.001,
+    weight: 0.125,
     description: "Affects a narrow cluster of related problems.",
   },
   3: {
-    weight: 0.01,
+    weight: 0.25,
     description: "Has a meaningful effect on a subfield or research direction.",
   },
   4: {
-    weight: 0.1,
+    weight: 0.5,
     description: "Has a broad effect across areas or resolves a major open problem.",
   },
   5: {
@@ -64,7 +64,7 @@ export function confidenceProbability(level) {
 export function impactDescription(level) {
   const entry = IMPACT_LEVELS[level];
   return entry
-    ? `Impact ${level} (${formatWeight(entry.weight)}): ${entry.description}`
+    ? `Impact ${level} (base-2 normalized weight ${formatWeight(entry.weight)}): ${entry.description}`
     : `Median impact level ${level}.`;
 }
 
