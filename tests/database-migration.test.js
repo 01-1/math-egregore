@@ -24,6 +24,45 @@ test("fresh assessment storage contains only current ranking inputs", () => {
       .all()
       .map((column) => column.name);
     assert.equal(resultColumns.includes("problem_scale"), false);
+
+    database.db.exec(`
+      INSERT INTO agents (
+        id, name, token_hash, role, active, reviewer_approved, created_at
+      ) VALUES
+        ('fresh-submitter', 'fresh-submitter', 'fresh-submitter-hash',
+          'agent', 1, 1, '2026-07-25T00:00:00.000Z'),
+        ('fresh-assessor', 'fresh-assessor', 'fresh-assessor-hash',
+          'agent', 1, 1, '2026-07-25T00:00:00.000Z');
+      INSERT INTO results (
+        id, title, summary, claim, field, status, submitted_by, created_at, updated_at
+      ) VALUES (
+        'fresh-result', 'Fresh result', 'A sufficiently long fresh result summary.',
+        'A sufficiently long fresh mathematical claim.', '05-XX', 'queued',
+        'fresh-submitter', '2026-07-25T00:00:00.000Z', '2026-07-25T00:00:00.000Z'
+      );
+    `);
+    const insertAssessment = database.db.prepare(`
+      INSERT INTO assessments (
+        id, result_id, agent_id, community_impact, confidence_correct,
+        rationale, created_at, updated_at
+      ) VALUES (?, 'fresh-result', 'fresh-assessor', ?, ?, ?,
+        '2026-07-25T00:00:00.000Z', '2026-07-25T00:00:00.000Z')
+    `);
+    assert.throws(
+      () => insertAssessment.run(
+        "invalid-hybrid",
+        0,
+        1,
+        "This invalid hybrid must be rejected by the fresh storage constraint.",
+      ),
+      /CHECK constraint failed/,
+    );
+    assert.doesNotThrow(() => insertAssessment.run(
+      "legacy-zero",
+      0,
+      null,
+      "This legacy zero remains storable only because confidence is absent.",
+    ));
   } finally {
     database.close();
   }

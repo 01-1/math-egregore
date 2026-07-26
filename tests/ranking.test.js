@@ -16,6 +16,7 @@ test("unassessed and legacy-only claims remain fully unknown", () => {
   for (const assessments of [
     [],
     [{ community_impact: 5, confidence_correct: null }],
+    [{ community_impact: 0, confidence_correct: 1 }],
   ]) {
     const ranking = calculatePriority(assessments);
     assert.equal(ranking.priority_score, null);
@@ -30,6 +31,18 @@ test("unassessed and legacy-only claims remain fully unknown", () => {
     assert.equal("correctness_uncertainty" in ranking, false);
     assert.equal("problem_scale" in ranking, false);
   }
+});
+
+test("malformed migrated assessments cannot take ranking reads down", () => {
+  const ranking = calculatePriority([
+    { community_impact: 0, confidence_correct: 5 },
+    { community_impact: 4, confidence_correct: 4 },
+  ]);
+
+  assert.equal(ranking.assessment_count, 1);
+  assert.equal(ranking.impact_score, 0.1);
+  assert.equal(ranking.posterior_probability_correct, 0.75);
+  assert.equal(ranking.priority_score, 7.5);
 });
 
 test("discrete levels map to logarithmic impact and a fixed-concentration prior", () => {

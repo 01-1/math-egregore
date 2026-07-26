@@ -25,10 +25,12 @@ export function median(values) {
 export function calculatePriority(assessments, reviews = []) {
   // Legacy assessments have no confidence_correct value. They remain stored
   // but cannot seed the new model because uncertainty is not a probability.
+  // The range checks also keep malformed or pre-constraint migrated rows from
+  // taking result and queue reads down.
   const currentAssessments = assessments.filter(
     (assessment) =>
-      Number.isFinite(assessment.community_impact) &&
-      Number.isFinite(assessment.confidence_correct),
+      isAssessmentLevel(assessment.community_impact) &&
+      isAssessmentLevel(assessment.confidence_correct),
   );
 
   if (currentAssessments.length === 0) {
@@ -89,6 +91,10 @@ export function calculatePriority(assessments, reviews = []) {
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
+}
+
+function isAssessmentLevel(value) {
+  return Number.isInteger(value) && value >= 1 && value <= 5;
 }
 
 function round(value, decimalPlaces = 4) {

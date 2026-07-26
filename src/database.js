@@ -67,6 +67,7 @@ export class QueueDatabase {
         rationale TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        CHECK (confidence_correct IS NULL OR community_impact BETWEEN 1 AND 5),
         UNIQUE (result_id, agent_id)
       ) STRICT;
 
