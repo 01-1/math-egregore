@@ -70,20 +70,17 @@ export function calculatePriority(assessments, reviews = []) {
   }
 
   const probabilityCorrect = alpha / (alpha + beta);
-  const impactScore = round(
-    median(
-      currentAssessments.map((assessment) =>
-        impactWeight(assessment.community_impact),
-      ),
+  const rawImpactScore = median(
+    currentAssessments.map((assessment) =>
+      impactWeight(assessment.community_impact),
     ),
   );
-  const posteriorProbabilityCorrect = round(probabilityCorrect);
 
   return {
-    priority_score: round(impactScore * posteriorProbabilityCorrect * 100),
-    impact_score: impactScore,
-    posterior_probability_correct: posteriorProbabilityCorrect,
-    posterior: { alpha: round(alpha), beta: round(beta) },
+    priority_score: round(rawImpactScore * probabilityCorrect * 100),
+    impact_score: round(rawImpactScore, 8),
+    posterior_probability_correct: round(probabilityCorrect, 8),
+    posterior: { alpha: round(alpha, 8), beta: round(beta, 8) },
     assessment_count: currentAssessments.length,
     review_count: reviews.length,
     medians,
@@ -94,6 +91,7 @@ function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
-function round(value) {
-  return Math.round((value + Number.EPSILON) * 10_000) / 10_000;
+function round(value, decimalPlaces = 4) {
+  const scale = 10 ** decimalPlaces;
+  return Math.round((value + Number.EPSILON) * scale) / scale;
 }

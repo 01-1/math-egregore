@@ -129,6 +129,37 @@ test("displayed assessment values have hover, focus, and screen-reader descripti
   }
 });
 
+test("a migrated assessment does not reinterpret either legacy score", () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeDocument();
+  try {
+    const section = assessmentsSection({
+      assessments: [{
+        agent_name: "legacy-reviewer",
+        community_impact: 5,
+        confidence_correct: null,
+        rationale: "A preserved pre-migration rationale with old scoring semantics.",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }],
+    });
+    const values = findByClass(section, "score-explained");
+    const descriptions = findByClass(section, "score-explained__detail");
+
+    assert.equal(values.length, 2);
+    assert.equal(descriptions.length, 2);
+    for (const value of values) {
+      assert.match(value.textContent, /Legacy score—not converted/);
+    }
+    for (const description of descriptions) {
+      assert.match(description.textContent, /neither old score is converted/);
+      assert.doesNotMatch(description.textContent, /foundational|prior P\(correct\)/i);
+    }
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
 function fakeDocument() {
   return {
     createElement: (tag) => new FakeElement(tag),

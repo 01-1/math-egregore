@@ -121,6 +121,8 @@ test("pre-change SQLite data migrates without semantic reinterpretation", () => 
     assert.equal(legacyResult.ranking.priority_score, null);
     assert.equal("problem_scale" in legacyResult, false);
     assert.equal("correctness_uncertainty" in legacyResult.ranking, false);
+    assert.equal(legacyResult.assessments[0].community_impact, null);
+    assert.equal(legacyResult.assessments[0].confidence_correct, null);
     assert.equal(legacyResult.field, "Historical Mathematics");
     assert.equal(database.listResults({ status: "all" }).results[0].field, "Historical Mathematics");
     assert.equal(
@@ -140,20 +142,38 @@ test("pre-change SQLite data migrates without semantic reinterpretation", () => 
     assert.equal(updated.ranking.posterior_probability_correct, 0.75);
     assert.equal(updated.ranking.priority_score, 7.5);
 
+    const legacyUpdate = database.upsertAssessment(
+      "result-id",
+      { id: "assessor-id", name: "legacy-assessor" },
+      {
+        community_impact: 0,
+        confidence_correct: null,
+        legacy_correctness_uncertainty: 1,
+        legacy_problem_scale: 2,
+        rationale: "An old client must not overwrite any part of the current assessment.",
+      },
+    );
+    assert.equal(legacyUpdate.ranking.impact_score, 0.1);
+    assert.equal(legacyUpdate.ranking.posterior_probability_correct, 0.75);
+    assert.equal(legacyUpdate.ranking.priority_score, 7.5);
+
     const stored = database.db
       .prepare(`
-        SELECT correctness_uncertainty, problem_scale, verification_tractability,
-          novelty, time_sensitivity, confidence_correct
+        SELECT community_impact, correctness_uncertainty, problem_scale,
+          verification_tractability, novelty, time_sensitivity,
+          confidence_correct, rationale
         FROM assessments WHERE id = 'assessment-id'
       `)
       .get();
     assert.deepEqual({ ...stored }, {
-      correctness_uncertainty: 5,
-      problem_scale: 4,
+      community_impact: 4,
+      correctness_uncertainty: 1,
+      problem_scale: 2,
       verification_tractability: 2,
       novelty: 3,
       time_sensitivity: 4,
       confidence_correct: 4,
+      rationale: "This current assessment explicitly supplies a probability without converting old data.",
     });
   } finally {
     database.close();

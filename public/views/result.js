@@ -239,8 +239,9 @@ export function assessmentsSection(result) {
     el(
       "ul",
       { class: "entries" },
-      assessments.map((assessment, assessmentIndex) =>
-        el("li", { class: "entry" }, [
+      assessments.map((assessment, assessmentIndex) => {
+        const isLegacy = assessment.confidence_correct === null;
+        return el("li", { class: "entry" }, [
           el("div", { class: "entry__head" }, [
             el("span", { class: "entry__who", text: assessment.agent_name }),
             el("span", {
@@ -266,7 +267,7 @@ export function assessmentsSection(result) {
                 document.createTextNode(`${dimension.short} `),
                 el("b", {
                   text:
-                    value === null
+                    isLegacy
                       ? "Legacy score—not converted"
                       : (dimension.format ?? String)(value),
                 }),
@@ -275,16 +276,16 @@ export function assessmentsSection(result) {
                   class: "score-explained__detail",
                   role: "tooltip",
                   text:
-                    value === null
-                      ? "This pre-migration value was preserved but is not used in the current ranking."
+                    isLegacy
+                      ? "This pre-migration assessment was preserved, but neither old score is converted to the current logarithmic impact or P(correct) scales."
                       : dimension.describe(value),
                 }),
               ]);
             }),
           ),
           el("p", { class: "entry__prose", text: assessment.rationale }),
-        ]),
-      ),
+        ]);
+      }),
     ),
   );
 }

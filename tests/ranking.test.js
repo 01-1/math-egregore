@@ -78,21 +78,26 @@ test("multiple assessments aggregate mapped values before taking the median", ()
   assert.equal(ranking.priority_score, 2.8406);
 });
 
-test("priority is exactly mapped impact times Bayesian P(correct)", () => {
+test("adjacent low impact levels retain their exact mapped median", () => {
+  const ranking = calculatePriority([
+    { community_impact: 1, confidence_correct: 3 },
+    { community_impact: 2, confidence_correct: 3 },
+  ]);
+
+  assert.equal(ranking.impact_score, 0.00055);
+  assert.equal(ranking.posterior_probability_correct, 0.5);
+  assert.equal(ranking.priority_score, 0.0275);
+});
+
+test("priority multiplies raw mapped impact and a non-terminating posterior", () => {
   const ranking = calculatePriority(
-    [{ community_impact: 3, confidence_correct: 4 }],
-    [{ verdict: "verified", confidence: 3 }],
+    [{ community_impact: 2, confidence_correct: 4 }],
+    [{ verdict: "verified", confidence: 1 }],
   );
 
-  assert.equal(
-    ranking.priority_score,
-    Math.round(
-      ranking.impact_score *
-        ranking.posterior_probability_correct *
-        100 *
-        10_000,
-    ) / 10_000,
-  );
+  assert.equal(ranking.posterior_probability_correct, 0.77777778);
+  assert.equal(ranking.priority_score, 0.0778);
+  assert.equal(ranking.priority_score, Math.round((0.001 * (3.5 / 4.5) * 100) * 10_000) / 10_000);
 });
 
 test("supporting evidence raises P(correct) and priority; refutation lowers both", () => {

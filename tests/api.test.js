@@ -478,7 +478,7 @@ test("legacy assessment inputs are accepted without fabricating P(correct)", asy
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        community_impact: 5,
+        community_impact: 0,
         correctness_uncertainty: 5,
         problem_scale: 5,
         rationale: "This old client payload must remain stored without inventing a probability.",
@@ -490,9 +490,60 @@ test("legacy assessment inputs are accepted without fabricating P(correct)", asy
   assert.equal(legacy.body.ranking.assessment_count, 0);
   assert.equal(legacy.body.ranking.posterior_probability_correct, null);
   assert.equal(legacy.body.ranking.priority_score, null);
+  assert.equal(legacy.body.assessments[0].community_impact, null);
   assert.equal(legacy.body.assessments[0].confidence_correct, null);
   assert.equal("correctness_uncertainty" in legacy.body.assessments[0], false);
   assert.equal("problem_scale" in legacy.body, false);
+});
+
+test("a legacy update cannot hybridize or overwrite a current assessment", async (t) => {
+  const app = await fixture();
+  t.after(() => app.close());
+
+  const created = await jsonRequest(
+    `${app.baseUrl}/api/v1/results`,
+    submissionOptions(app.submitter.token),
+  );
+  const endpoint = `${app.baseUrl}/api/v1/results/${created.body.id}/assessments`;
+  const current = await jsonRequest(endpoint, {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${app.assessor.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(assessmentBody({
+      community_impact: 4,
+      confidence_correct: 4,
+      rationale: "This current assessment must survive a later request from an old client.",
+    })),
+  });
+  assert.equal(current.response.status, 200);
+  assert.equal(current.body.ranking.priority_score, 7.5);
+
+  const legacy = await jsonRequest(endpoint, {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${app.assessor.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      community_impact: 0,
+      correctness_uncertainty: 1,
+      problem_scale: 2,
+      rationale: "This old-client update must not create a mixed-semantics current assessment.",
+    }),
+  });
+
+  assert.equal(legacy.response.status, 200);
+  assert.equal(legacy.body.assessments[0].community_impact, 4);
+  assert.equal(legacy.body.assessments[0].confidence_correct, 4);
+  assert.equal(
+    legacy.body.assessments[0].rationale,
+    "This current assessment must survive a later request from an old client.",
+  );
+  assert.equal(legacy.body.ranking.impact_score, 0.1);
+  assert.equal(legacy.body.ranking.posterior_probability_correct, 0.75);
+  assert.equal(legacy.body.ranking.priority_score, 7.5);
 });
 
 test("published reviews move API P(correct) and priority in the verdict direction", async (t) => {

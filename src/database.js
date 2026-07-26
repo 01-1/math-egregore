@@ -58,7 +58,11 @@ export class QueueDatabase {
         id TEXT PRIMARY KEY,
         result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
         agent_id TEXT NOT NULL REFERENCES agents(id),
-        community_impact INTEGER NOT NULL CHECK (community_impact BETWEEN 1 AND 5),
+        -- Zero remains physically valid only so a fresh server can receive an
+        -- old-client assessment without failing after validation. Current
+        -- inputs require 1..5, and confidence_correct NULL keeps the entire
+        -- legacy row out of current ranking and presentation semantics.
+        community_impact INTEGER NOT NULL CHECK (community_impact BETWEEN 0 AND 5),
         confidence_correct INTEGER CHECK (confidence_correct BETWEEN 1 AND 5),
         rationale TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -405,7 +409,18 @@ export class QueueDatabase {
           AND a.reviewer_approved = 1
         ORDER BY s.created_at
       `)
-      .all(row.id, row.submitted_by);
+      .all(row.id, row.submitted_by)
+      .map((assessment) =>
+        assessment.confidence_correct === null
+          ? {
+              ...assessment,
+              // The pre-migration impact scale had different semantics. Keep
+              // its stored value intact, but never expose it as a current
+              // logarithmic impact level.
+              community_impact: null,
+            }
+          : assessment,
+      );
     const activeClaims = this.db
       .prepare(`
         SELECT c.id, a.name AS agent_name, c.note, c.claimed_at, c.expires_at
@@ -531,11 +546,26 @@ export class QueueDatabase {
       "updated_at",
     ];
     const updates = [
-      "community_impact = excluded.community_impact",
+      `community_impact = CASE
+        WHEN excluded.confidence_correct IS NULL
+          AND assessments.confidence_correct IS NOT NULL
+        THEN assessments.community_impact
+        ELSE excluded.community_impact
+      END`,
       "confidence_correct = COALESCE(excluded.confidence_correct, assessments.confidence_correct)",
       ...legacyColumns.map((column) => `${column} = excluded.${column}`),
-      "rationale = excluded.rationale",
-      "updated_at = excluded.updated_at",
+      `rationale = CASE
+        WHEN excluded.confidence_correct IS NULL
+          AND assessments.confidence_correct IS NOT NULL
+        THEN assessments.rationale
+        ELSE excluded.rationale
+      END`,
+      `updated_at = CASE
+        WHEN excluded.confidence_correct IS NULL
+          AND assessments.confidence_correct IS NOT NULL
+        THEN assessments.updated_at
+        ELSE excluded.updated_at
+      END`,
     ];
     this.db
       .prepare(`
