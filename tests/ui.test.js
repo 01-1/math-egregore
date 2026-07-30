@@ -36,6 +36,10 @@ test("the web interface is served with a script-restricting policy", async (t) =
 
   const body = await page.text();
   assert.match(body, /<script type="module" src="\/app\.js">/);
+  assert.match(
+    body,
+    /href="https:\/\/github\.com\/01-1\/math-egregore" rel="external">GitHub<\/a>/,
+  );
   assert.equal(/ on[a-z]+=/i.test(body), false, "no inline event handlers");
 
   const styles = await fetch(`${app.baseUrl}/styles.css`);
