@@ -200,4 +200,4 @@ service on port 7414 behind Caddy at `math.eg.rego.re`.
 
 ## License
 
-MIT
+All rights reserved. Ask for permission before self-hosting this project.
